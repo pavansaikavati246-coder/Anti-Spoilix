@@ -1,0 +1,78 @@
+{
+  "generated_at": "2026-12-12T15:42:54.350176+00:00",
+  "model_version": "1.0.0",
+  "selected_algorithm": "calibrated_linear_svm",
+  "artifact_file": "spoiler_model_v1.0.0.joblib",
+  "artifact_path": "D:\\Minor Project\\Anti-Spoilix AI\\ai_engine\\artifacts\\models\\spoiler_model_v1.0.0.joblib",
+  "trained_at": "2026-12-12T15:42:54.348745+00:00",
+  "dataset_summary": {
+    "total_samples": 150,
+    "train_samples": 97,
+    "val_samples": 23,
+    "test_samples": 30,
+    "label_distribution": {
+      "non_spoiler": 50,
+      "potential_spoiler": 50,
+      "major_spoiler": 50
+    }
+  },
+  "validation_comparison": {
+    "logistic_regression": {
+      "accuracy": 0.7391,
+      "precision": 0.779,
+      "recall": 0.7391,
+      "f1_score": 0.7341,
+      "false_positive_rate": 0.125,
+      "false_negative_rate": 0.0
+    },
+    "calibrated_linear_svm": {
+      "accuracy": 0.7391,
+      "precision": 0.7594,
+      "recall": 0.7391,
+      "f1_score": 0.7438,
+      "false_positive_rate": 0.125,
+      "false_negative_rate": 0.0
+    },
+    "multinomial_nb": {
+      "accuracy": 0.6522,
+      "precision": 0.7457,
+      "recall": 0.6522,
+      "f1_score": 0.6381,
+      "false_positive_rate": 0.625,
+      "false_negative_rate": 0.0
+    }
+  },
+  "test_evaluation": {
+    "accuracy": 0.7333,
+    "precision": 0.7611,
+    "recall": 0.7333,
+    "f1_score": 0.7418,
+    "false_positive_rate": 0.3,
+    "false_negative_rate": 0.15,
+    "brier_score": 0.3737,
+    "confusion_matrix": {
+      "labels": [
+        "non_spoiler",
+        "potential_spoiler",
+        "major_spoiler"
+      ],
+      "matrix": [
+        [
+          7,
+          3,
+          0
+        ],
+        [
+          3,
+          7,
+          0
+        ],
+        [
+          0,
+          2,
+          8
+        ]
+      ]
+    }
+  }
+}

@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: anti-spoilix-ai-engine
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/Dockerfile.inference
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+
+  - type: web
+    name: anti-spoilix-backend
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/Dockerfile.backend
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SYNC_URL
+        sync: false
+      - key: INFERENCE_SERVICE_URL
+        sync: false
+      - key: INFERENCE_TIMEOUT_SECONDS
+        value: "30.0"
+      - key: TMDB_API_KEY
+        sync: false

@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Build Outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+apps/extension/dist-zip/
+
+# ML Datasets & Large Artifacts (do not commit restricted/raw datasets or large binaries)
+ai_engine/datasets/raw/*.csv
+ai_engine/datasets/raw/*.jsonl
+ai_engine/datasets/raw/*.parquet
+ai_engine/artifacts/models/*.joblib
+ai_engine/artifacts/models/*.pkl
+ai_engine/artifacts/models/*.pt
+ai_engine/artifacts/models/*.bin
+*.sqlite
+*.db
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+playwright-report/
+test-results/

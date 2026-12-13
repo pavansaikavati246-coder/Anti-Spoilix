@@ -1,0 +1,54 @@
+from datetime import datetime
+import uuid
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class DetectionHistory(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "detection_history"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    item_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    spoiler_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    blocked_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+
+class DetectionEvent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "detection_events"
+
+    history_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("detection_history.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    text_fingerprint: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    action_taken: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(String(128), nullable=False)
+    matched_content_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("content_catalog.id", ondelete="SET NULL"), nullable=True)
+    matched_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    matched_season: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    matched_episode: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detected_entities: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    user_revealed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class DetectionFeedback(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "detection_feedback"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    detection_event_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("detection_events.id", ondelete="SET NULL"), nullable=True)
+    text_fingerprint: Mapped[str] = mapped_column(String(128), nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    feedback_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    review_status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

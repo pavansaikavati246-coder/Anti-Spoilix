@@ -1,0 +1,93 @@
+{
+  "model_version": "2.0.0",
+  "selected_algorithm": "calibrated_linear_svm",
+  "artifact_file": "spoiler_model_v2.0.0.joblib",
+  "artifact_path": "D:\\Minor Project\\Anti-Spoilix AI\\ai_engine\\artifacts\\models\\spoiler_model_v2.0.0.joblib",
+  "trained_at": "2026-12-13T07:32:19.753684+00:00",
+  "dataset_summary": {
+    "total_samples": 1161,
+    "train_samples": 754,
+    "val_samples": 174,
+    "test_samples": 233,
+    "label_distribution": {
+      "non_spoiler": 440,
+      "major_spoiler": 390,
+      "potential_spoiler": 331
+    },
+    "language_distribution": {
+      "en": 280,
+      "hi": 138,
+      "te": 113,
+      "ml": 103,
+      "ta": 103,
+      "hi-Latn": 100,
+      "te-Latn": 91,
+      "ml-Latn": 83,
+      "ta-Latn": 83,
+      "kn": 48,
+      "fr": 5,
+      "ko": 5,
+      "es": 5,
+      "ja": 4
+    }
+  },
+  "validation_comparison": {
+    "logistic_regression": {
+      "accuracy": 0.977,
+      "precision": 0.9778,
+      "recall": 0.977,
+      "f1_score": 0.9769,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.0278
+    },
+    "calibrated_linear_svm": {
+      "accuracy": 0.9885,
+      "precision": 0.9886,
+      "recall": 0.9885,
+      "f1_score": 0.9885,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.0093
+    },
+    "multinomial_nb": {
+      "accuracy": 0.977,
+      "precision": 0.9774,
+      "recall": 0.977,
+      "f1_score": 0.9771,
+      "false_positive_rate": 0.0152,
+      "false_negative_rate": 0.0278
+    }
+  },
+  "test_evaluation": {
+    "accuracy": 0.9957,
+    "precision": 0.9958,
+    "recall": 0.9957,
+    "f1_score": 0.9957,
+    "false_positive_rate": 0.0,
+    "false_negative_rate": 0.0069,
+    "brier_score": 0.0107,
+    "confusion_matrix": {
+      "labels": [
+        "non_spoiler",
+        "potential_spoiler",
+        "major_spoiler"
+      ],
+      "matrix": [
+        [
+          88,
+          0,
+          0
+        ],
+        [
+          1,
+          66,
+          0
+        ],
+        [
+          0,
+          0,
+          78
+        ]
+      ]
+    }
+  }
+}

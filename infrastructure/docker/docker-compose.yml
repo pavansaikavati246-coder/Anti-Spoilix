@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_password
+      POSTGRES_DB: anti_spoilix
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../../database/schema:/docker-entrypoint-initdb.d
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  ai_engine:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.inference
+    ports:
+      - "8001:8001"
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres_dev_password@postgres:5432/anti_spoilix
+      DATABASE_SYNC_URL: postgresql+psycopg://postgres:postgres_dev_password@postgres:5432/anti_spoilix
+      INFERENCE_SERVICE_URL: http://ai_engine:8001
+      REDIS_ENABLED: "true"
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - ai_engine
+
+volumes:
+  pgdata:

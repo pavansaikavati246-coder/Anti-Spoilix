@@ -1,0 +1,653 @@
+import React, { useCallback, useEffect, useState } from "react";
+import type { SensitivityLevel, WatchlistEntry } from "@anti-spoilix/shared";
+import {
+  ArrowLeft,
+  BarChart3,
+  BookmarkCheck,
+  Check,
+  Info,
+  ListFilter,
+  Minus,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { handleExtensionMessage } from "../background/message-handler";
+import { BrandShieldLogo } from "../components/BrandLogo";
+import {
+  addWatchlistApi,
+  fetchAnalyticsOverviewApi,
+  fetchSuggestionsApi,
+  fetchWatchlistApi,
+  loginAccount,
+  registerAccount,
+  removeWatchlistApi,
+  searchCatalogApi,
+  updateProgressApi,
+  type CatalogSearchItem,
+} from "../services/api.service";
+import { saveExtensionSettings } from "../storage/settings-storage";
+import type { AIStatusState, ExtensionSettings, LocalProtectionStats } from "../types";
+
+interface StatusSnapshot {
+  settings: ExtensionSettings;
+  stats: LocalProtectionStats;
+  backendReachable: boolean;
+  currentDomain: string;
+  isCurrentSiteProtected: boolean;
+}
+
+async function queryStatus(): Promise<StatusSnapshot | null> {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: "GET_STATUS" }, (res: StatusSnapshot) => {
+        resolve(res ?? null);
+      });
+    });
+  }
+  return (await handleExtensionMessage({ type: "GET_STATUS" })) as StatusSnapshot;
+}
+
+async function sendAction<T>(type: string, payload?: unknown): Promise<T | null> {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type, payload }, (res: T) => resolve(res ?? null));
+    });
+  }
+  return (await handleExtensionMessage({ type: type as never, payload })) as T;
+}
+
+export const Popup: React.FC = () => {
+  const [snapshot, setSnapshot] = useState<StatusSnapshot | null>(null);
+  const [view, setView] = useState<"dashboard" | "watchlist">("dashboard");
+  const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
+  const [cloudStats, setCloudStats] = useState<{
+    spoilers_detected: number;
+    spoilers_blocked: number;
+    pages_protected: number;
+  } | null>(null);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchResults, setSearchResults] = useState<CatalogSearchItem[]>([]);
+  const [searchPlaceholder, setSearchPlaceholder] = useState("Search movies, series, or anime...");
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const loadRemoteUserState = useCallback(async (snap: StatusSnapshot) => {
+    if (!snap.settings.authToken) {
+      setWatchlist([]);
+      setCloudStats(null);
+      return;
+    }
+    try {
+      const [wl, ov, sugg] = await Promise.all([
+        fetchWatchlistApi(snap.settings.apiBaseUrl, snap.settings.authToken),
+        fetchAnalyticsOverviewApi(snap.settings.apiBaseUrl, snap.settings.authToken),
+        fetchSuggestionsApi(snap.settings.apiBaseUrl, snap.settings.authToken),
+      ]);
+      setWatchlist(wl);
+      setCloudStats(ov);
+      if (sugg.suggested_titles?.length) {
+        setSearchPlaceholder(`Search catalog (${sugg.suggested_titles.slice(0, 2).join(", ")})...`);
+      }
+    } catch {
+      // Offline — keep local stats
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const data = await queryStatus();
+    if (data) {
+      setSnapshot(data);
+      await loadRemoteUserState(data);
+    }
+  }, [loadRemoteUserState]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  if (!snapshot) {
+    return (
+      <div className="flex h-[440px] w-[400px] items-center justify-center bg-[#0B1020] text-sm text-slate-400">
+        Loading Anti-Spoilix...
+      </div>
+    );
+  }
+
+  const { settings, stats, currentDomain, isCurrentSiteProtected } = snapshot;
+  const isDark = settings.theme !== "light";
+
+  const toggleGlobal = async () => {
+    await sendAction("SET_ENABLED", { enabled: !settings.enabled });
+    await refresh();
+  };
+
+  const changeSensitivity = async (sensitivity: SensitivityLevel) => {
+    await sendAction("SET_SENSITIVITY", { sensitivity });
+    await refresh();
+  };
+
+  const openOptionsTab = (tab: string) => {
+    const base =
+      typeof chrome !== "undefined" && chrome.runtime?.getURL
+        ? chrome.runtime.getURL(`options.html?tab=${tab}`)
+        : `options.html?tab=${tab}`;
+    if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+      void chrome.tabs.create({ url: base });
+    } else {
+      window.open(base, "_blank");
+    }
+  };
+
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    try {
+      const res =
+        authMode === "login"
+          ? await loginAccount(settings.apiBaseUrl, email, password)
+          : await registerAccount(settings.apiBaseUrl, email, password, displayName);
+      await saveExtensionSettings({
+        authToken: res.tokens.access_token,
+        userEmail: res.user.email,
+        displayName: res.user.display_name,
+      });
+      setPassword("");
+      await sendAction("SYNC_SETTINGS");
+      await refresh();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Authentication failed");
+    }
+  };
+
+  const runSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings.authToken) return;
+    const rows = await searchCatalogApi(settings.apiBaseUrl, settings.authToken, searchQ);
+    setSearchResults(rows);
+  };
+
+  const trackTitle = async (item: CatalogSearchItem) => {
+    if (!settings.authToken) return;
+    await addWatchlistApi(settings.apiBaseUrl, settings.authToken, item.id, item.media_type);
+    await refresh();
+  };
+
+  const stepProgress = async (
+    entry: WatchlistEntry,
+    season: number,
+    episode: number,
+    completed: boolean
+  ) => {
+    if (!settings.authToken) return;
+    const nextSeason = Math.max(1, season);
+    const nextEpisode = Math.max(0, episode);
+    setWatchlist((prev) =>
+      prev.map((w) =>
+        w.id === entry.id
+          ? {
+              ...w,
+              current_season: nextSeason,
+              current_episode: nextEpisode,
+              is_completed: completed,
+              status: completed ? "completed" : "watching",
+            }
+          : w
+      )
+    );
+    await updateProgressApi(settings.apiBaseUrl, settings.authToken, entry.content_id, {
+      current_season: nextSeason,
+      current_episode: nextEpisode,
+      is_completed: completed,
+      status: completed ? "completed" : "watching",
+    });
+    await refresh();
+  };
+
+  const detectedCount = cloudStats
+    ? Math.max(cloudStats.spoilers_detected, stats.spoilersDetected)
+    : stats.spoilersDetected;
+  const protectedCount = cloudStats
+    ? Math.max(cloudStats.spoilers_blocked, stats.spoilersBlocked)
+    : stats.spoilersBlocked;
+
+  const statusMeta: Record<AIStatusState, { label: string; dot: string }> = {
+    cloud_ai_active: {
+      label: `Context AI Active${stats.modelVersion ? ` • v${stats.modelVersion}` : ""}`,
+      dot: "bg-[#22C55E]",
+    },
+    local_fallback: {
+      label: settings.authToken ? "Backend Offline • Local Fallback" : "Local Fallback • Sign in for AI",
+      dot: "bg-[#F59E0B]",
+    },
+    paused: {
+      label: "Protection Paused",
+      dot: "bg-slate-400",
+    },
+  };
+
+  const activeProtection = settings.enabled && isCurrentSiteProtected;
+
+  return (
+    <div
+      className={`w-[400px] p-4 transition-colors ${
+        isDark
+          ? "bg-[radial-gradient(circle_at_top,rgba(124,58,237,0.22),transparent_55%)] bg-[#0B1020] text-white"
+          : "bg-slate-50 text-slate-900"
+      }`}
+    >
+      {/* Panel 1 Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <BrandShieldLogo size={36} />
+          <div>
+            <h1 className="text-base font-extrabold tracking-wide">ANTI-SPOILIX</h1>
+            <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              Context-Aware AI Protection
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Open settings"
+          onClick={() => openOptionsTab("general")}
+          className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+            isDark
+              ? "border-[#303451] bg-[#151A2E]/80 text-slate-300 hover:border-[#A855F7] hover:text-white"
+              : "border-slate-200 bg-white text-slate-600 hover:border-[#7C3AED]"
+          }`}
+        >
+          <Settings className="h-4.5 w-4.5" />
+        </button>
+      </div>
+
+      {view === "dashboard" ? (
+        <div className="mt-3.5 space-y-3.5">
+          {/* Cosmic Shield Hero */}
+          <div className="relative flex flex-col items-center py-2 text-center">
+            <div className="pointer-events-none absolute inset-x-10 top-1 h-24 rounded-full bg-[#7C3AED]/20 blur-2xl" />
+            <BrandShieldLogo size={72} showCheck={activeProtection} />
+            <div
+              className={`mt-2 text-xl font-extrabold tracking-wider ${
+                activeProtection
+                  ? "text-[#22C55E]"
+                  : settings.enabled
+                    ? "text-[#F59E0B]"
+                    : "text-slate-400"
+              }`}
+            >
+              {activeProtection ? "PROTECTED" : settings.enabled ? "SITE PAUSED" : "PAUSED"}
+            </div>
+            <div className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+              {activeProtection
+                ? "✓ Your browsing is safe!"
+                : `Protection paused on ${currentDomain}`}
+            </div>
+            <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#303451]/70 bg-[#151A2E]/60 px-3 py-0.5 text-xs text-slate-300">
+              <span className={`h-2 w-2 rounded-full ${statusMeta[stats.aiStatus].dot}`} />
+              <span>{statusMeta[stats.aiStatus].label}</span>
+            </div>
+          </div>
+
+          {/* Protection Enabled Switch Pill */}
+          <div
+            className={`flex items-center justify-between rounded-2xl border px-4 py-3 ${
+              isDark
+                ? "border-[#303451] bg-[#151A2E]/85"
+                : "border-slate-200 bg-white shadow-sm"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.enabled}
+                aria-label="Toggle spoiler protection"
+                onClick={() => void toggleGlobal()}
+                className={`relative h-6 w-11 rounded-full transition ${
+                  settings.enabled ? "bg-[#22C55E]" : "bg-slate-600"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
+                    settings.enabled ? "left-[22px]" : "left-0.5"
+                  }`}
+                />
+              </button>
+              <span className="text-sm font-semibold">
+                {settings.enabled ? "Protection Enabled" : "Protection Disabled"}
+              </span>
+            </div>
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                settings.enabled ? "bg-[#22C55E]" : "bg-slate-500"
+              }`}
+            />
+          </div>
+
+          {/* Spoilers Detected & Protected Content Card */}
+          <div
+            className={`space-y-2.5 rounded-2xl border px-4 py-3 ${
+              isDark
+                ? "border-[#303451] bg-[#151A2E]/85"
+                : "border-slate-200 bg-white shadow-sm"
+            }`}
+          >
+            <div className="flex items-center justify-between text-sm">
+              <span className={`flex items-center gap-2 ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                <BarChart3 className="h-4 w-4 text-[#A855F7]" />
+                Spoilers Detected
+              </span>
+              <span className="text-base font-bold">{detectedCount}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm">
+              <span className={`flex items-center gap-2 ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                <ShieldCheck className="h-4 w-4 text-[#22C55E]" />
+                Protected Content
+              </span>
+              <span className="text-base font-bold">{protectedCount}</span>
+            </div>
+          </div>
+
+          {/* Detection Sensitivity Segmented Control */}
+          <div
+            className={`rounded-2xl border p-3.5 ${
+              isDark
+                ? "border-[#303451] bg-[#151A2E]/85"
+                : "border-slate-200 bg-white shadow-sm"
+            }`}
+          >
+            <div className="mb-2 flex items-center justify-center gap-1.5 text-xs font-semibold">
+              <span>Detection Sensitivity</span>
+              <span title="Controls ML probability threshold for blurring spoilers">
+                <Info className="h-3.5 w-3.5 text-slate-400" />
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#0B1020]/50 p-1">
+              {(["low", "medium", "high"] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => void changeSensitivity(lvl)}
+                  className={`rounded-lg py-1.5 text-sm font-semibold capitalize transition ${
+                    settings.sensitivity === lvl
+                      ? "bg-[#7C3AED] text-white shadow shadow-[#7C3AED]/40"
+                      : isDark
+                        ? "text-slate-300 hover:text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Bottom Action Buttons (History, Whitelist, Watchlist) */}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => openOptionsTab("history")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-semibold transition ${
+                isDark
+                  ? "border-[#303451] bg-[#151A2E]/90 text-slate-200 hover:border-[#7C3AED]"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-[#7C3AED]"
+              }`}
+            >
+              <BarChart3 className="h-4 w-4 text-[#A855F7]" /> History
+            </button>
+            <button
+              type="button"
+              onClick={() => openOptionsTab("websites")}
+              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-semibold transition ${
+                isDark
+                  ? "border-[#303451] bg-[#151A2E]/90 text-slate-200 hover:border-[#7C3AED]"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-[#7C3AED]"
+              }`}
+            >
+              <ListFilter className="h-4 w-4 text-[#A855F7]" /> Whitelist
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("watchlist")}
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] py-2.5 text-sm font-semibold text-white shadow shadow-[#7C3AED]/30 hover:bg-[#6D28D9]"
+            >
+              <BookmarkCheck className="h-4 w-4" /> Watchlist
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Personalized Watchlist & Progress View inside Popup */
+        <div className="mt-3.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setView("dashboard")}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#A855F7] hover:underline"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Shield
+            </button>
+            <span className="text-xs text-slate-400">
+              {settings.userEmail ?? "Not signed in"}
+            </span>
+          </div>
+
+          {!settings.authToken ? (
+            <form
+              onSubmit={handleAuth}
+              className="space-y-3 rounded-2xl border border-[#303451] bg-[#151A2E]/90 p-4"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold">
+                  {authMode === "login" ? "Sign in for Context AI" : "Create Account"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}
+                  className="text-xs font-medium text-[#A855F7] hover:underline"
+                >
+                  {authMode === "login" ? "Register" : "Sign In"}
+                </button>
+              </div>
+              {authError && (
+                <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 px-3 py-2 text-xs text-[#EF4444]">
+                  {authError}
+                </div>
+              )}
+              {authMode === "register" && (
+                <input
+                  type="text"
+                  required
+                  placeholder="Display name"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full rounded-lg border border-[#303451] bg-[#0B1020] px-3 py-2 text-sm text-white"
+                />
+              )}
+              <input
+                type="email"
+                required
+                placeholder="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-lg border border-[#303451] bg-[#0B1020] px-3 py-2 text-sm text-white"
+              />
+              <input
+                type="password"
+                required
+                minLength={8}
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-lg border border-[#303451] bg-[#0B1020] px-3 py-2 text-sm text-white"
+              />
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-[#7C3AED] py-2.5 text-sm font-semibold text-white"
+              >
+                {authMode === "login" ? "Sign In & Connect AI" : "Create Account"}
+              </button>
+            </form>
+          ) : (
+            <div className="max-h-[360px] space-y-3 overflow-y-auto pr-0.5">
+              <form onSubmit={runSearch} className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQ}
+                    onChange={(e) => setSearchQ(e.target.value)}
+                    placeholder={searchPlaceholder}
+                    className="w-full rounded-xl border border-[#303451] bg-[#151A2E] py-2 pl-9 pr-3 text-sm text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white"
+                >
+                  Find
+                </button>
+              </form>
+
+              {searchResults.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-[#303451] bg-[#151A2E]/75 p-2.5">
+                  {searchResults.slice(0, 4).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[#0B1020]/70 px-3 py-2 text-sm"
+                    >
+                      <span className="truncate font-medium">
+                        {item.title}{" "}
+                        <span className="text-xs text-[#A855F7]">({item.media_type})</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void trackTitle(item)}
+                        className="shrink-0 rounded-lg bg-[#7C3AED] px-2.5 py-1 text-xs font-semibold text-white"
+                      >
+                        + Track
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {watchlist.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="rounded-xl border border-[#303451] bg-[#151A2E]/85 p-3 text-sm"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold">{entry.title}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void removeWatchlistApi(
+                          settings.apiBaseUrl,
+                          settings.authToken!,
+                          entry.id
+                        ).then(() => refresh())
+                      }
+                      className="text-slate-400 hover:text-[#EF4444]"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium text-slate-300">S{entry.current_season}</span>
+                        <button
+                          type="button"
+                          aria-label="Previous season"
+                          onClick={() =>
+                            void stepProgress(
+                              entry,
+                              entry.current_season - 1,
+                              entry.current_episode,
+                              false
+                            )
+                          }
+                          className="rounded border border-[#303451] p-1"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next season"
+                          onClick={() =>
+                            void stepProgress(entry, entry.current_season + 1, 0, false)
+                          }
+                          className="rounded border border-[#303451] p-1"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium text-slate-300">E{entry.current_episode}</span>
+                        <button
+                          type="button"
+                          aria-label="Previous episode"
+                          onClick={() =>
+                            void stepProgress(
+                              entry,
+                              entry.current_season,
+                              entry.current_episode - 1,
+                              false
+                            )
+                          }
+                          className="rounded border border-[#303451] p-1"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next episode"
+                          onClick={() =>
+                            void stepProgress(
+                              entry,
+                              entry.current_season,
+                              entry.current_episode + 1,
+                              false
+                            )
+                          }
+                          className="rounded border border-[#303451] p-1"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void stepProgress(
+                          entry,
+                          entry.current_season,
+                          entry.current_episode,
+                          !entry.is_completed
+                        )
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                        entry.is_completed
+                          ? "bg-[#22C55E]/20 text-[#22C55E]"
+                          : "border border-[#303451] text-slate-300"
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {entry.is_completed ? "Done" : "Mark Done"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

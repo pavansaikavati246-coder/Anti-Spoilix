@@ -1,0 +1,20 @@
+{
+  "name": "anti-spoilix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Anti-Spoilix: Context-Aware Spoiler Detection and Prevention Chrome Extension (MV3) + FastAPI Backend + AI/NLP Engine",
+  "workspaces": [
+    "extension",
+    "shared"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=extension run dev",
+    "build": "npm --workspace=extension run build",
+    "test": "npm --workspace=extension run test",
+    "typecheck": "npm --workspace=extension run typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

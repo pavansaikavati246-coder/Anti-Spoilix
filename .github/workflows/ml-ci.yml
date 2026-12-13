@@ -1,0 +1,20 @@
+name: ML / NLP Pipeline CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["ai_engine/**", ".github/workflows/ml-ci.yml"]
+  pull_request:
+    paths: ["ai_engine/**"]
+
+jobs:
+  train-and-evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ai_engine/requirements.txt
+      - run: python -m ai_engine.training.train
+      - run: PYTHONPATH=. pytest ai_engine/tests -v
