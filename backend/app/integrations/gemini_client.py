@@ -189,3 +189,54 @@ class GeminiClient:
                 }
             )
         return cleaned
+
+    async def resolve_media_metadata(
+        self,
+        query: str,
+        media_type: str = "all",
+    ) -> List[Dict[str, Any]]:
+        """Fallback catalog resolver via Gemini when external movie/TV APIs return no match."""
+        if not self.is_configured or not query.strip():
+            return []
+
+        prompt = (
+            f"Identify up to 3 real movies, TV series, or anime matching '{query.strip()}' (filter: {media_type}).\n"
+            "Return a JSON array of objects with EXACT keys:\n"
+            '  "title": official title string,\n'
+            '  "media_type": one of ["movie", "tv", "anime"],\n'
+            '  "release_date": "YYYY-MM-DD" or null,\n'
+            '  "overview": concise 1-sentence spoiler-free premise (max 240 chars),\n'
+            '  "genres": array of 1-3 short genre strings.\n'
+        )
+        parsed = await self._generate_json(prompt, temperature=0.1)
+        if not isinstance(parsed, list):
+            return []
+
+        results: List[Dict[str, Any]] = []
+        for item in parsed[:3]:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            m_type = str(item.get("media_type") or "movie").strip().lower()
+            if m_type not in {"movie", "tv", "anime"}:
+                m_type = "movie"
+            genres = [str(g).strip() for g in (item.get("genres") or []) if str(g).strip()][:3]
+            rel = item.get("release_date")
+            release_date = str(rel).strip()[:10] if rel else None
+            results.append(
+                {
+                    "tmdb_id": None,
+                    "external_ref": f"gemini:{title.lower()[:40]}",
+                    "media_type": m_type,
+                    "title": title[:300],
+                    "overview": str(item.get("overview") or "").strip()[:500] or None,
+                    "poster_url": None,
+                    "release_date": release_date,
+                    "genres": genres,
+                    "keywords": [title.lower(), *[g.lower() for g in genres]],
+                    "metadata_source": "gemini",
+                }
+            )
+        return results

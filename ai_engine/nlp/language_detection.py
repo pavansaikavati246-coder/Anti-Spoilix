@@ -15,7 +15,7 @@ ROMANIZED_HINTS = [
     ("te-Latn", re.compile(r"\b(chala|bagundi|ledu|ayyindi|chanipoyadu|chivarlo|asalu|emo)\b", re.I)),
     ("ta-Latn", re.compile(r"\b(padam|sema|nalla|sethutan|mudivil|enna|iruku|illa)\b", re.I)),
     ("ml-Latn", re.compile(r"\b(padam|adipoli|marichu|avasanam|kidu|aanu|illa)\b", re.I)),
-    ("es", re.compile(r"\b(pelicula|temporada|muere|capitulo|final|excelente|sin spoilers)\b", re.I)),
+    ("es", re.compile(r"\b(pelicula|temporada|muere|capitulo|desenlace|excelente|sin spoilers)\b", re.I)),
     ("fr", re.compile(r"\b(saison|meurt|bande-annonce|sans spoilers|incroyable)\b", re.I)),
 ]
 

@@ -1,8 +1,10 @@
 import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 import httpx
 
 from app.core.config import get_settings
+from app.integrations.gemini_client import GeminiClient
 
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 
@@ -34,11 +36,75 @@ class TMDBClient:
                 return tmdb_rows
 
         results: List[Dict[str, Any]] = []
+        seen_titles = set()
+
+        def _append_unique(rows: List[Dict[str, Any]]) -> None:
+            for item in rows:
+                t = str(item.get("title") or "").strip().lower()
+                if t and t not in seen_titles:
+                    seen_titles.add(t)
+                    results.append(item)
+
+        _append_unique(await self._search_imdb_suggestions(clean_q, media_type))
         if media_type in ("all", "tv", "anime"):
-            results.extend(await self._search_tvmaze(clean_q, media_type))
+            _append_unique(await self._search_tvmaze(clean_q, media_type))
         if media_type in ("all", "movie"):
-            results.extend(await self._search_itunes_movies(clean_q))
+            _append_unique(await self._search_itunes_movies(clean_q))
+
+        if not results:
+            _append_unique(await GeminiClient().resolve_media_metadata(clean_q, media_type))
         return results[:15]
+
+    async def _search_imdb_suggestions(self, query: str, requested_type: str) -> List[Dict[str, Any]]:
+        encoded = quote(query.lower())
+        url = f"https://v3.sg.media-imdb.com/suggestion/x/{encoded}.json"
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.settings.TMDB_TIMEOUT_SECONDS,
+                headers={"User-Agent": "Mozilla/5.0"},
+            ) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                data = resp.json()
+        except Exception:
+            return []
+
+        results: List[Dict[str, Any]] = []
+        for entry in data.get("d", [])[:10]:
+            imdb_id = str(entry.get("id") or "")
+            if not imdb_id.startswith("tt"):
+                continue
+            qid = str(entry.get("qid") or "").lower()
+            if qid not in {"movie", "tvseries", "tvminiseries", "tvmovie", "video"}:
+                continue
+            m_type = "tv" if qid in {"tvseries", "tvminiseries"} else "movie"
+            if requested_type == "movie" and m_type != "movie":
+                continue
+            if requested_type in ("tv", "anime") and m_type != "tv":
+                continue
+
+            title = str(entry.get("l") or "").strip()
+            if not title:
+                continue
+            cast = str(entry.get("s") or "").strip()
+            year = entry.get("y")
+            release_date = f"{year}-01-01" if isinstance(year, int) else None
+            poster = (entry.get("i") or {}).get("imageUrl")
+            results.append(
+                {
+                    "tmdb_id": None,
+                    "external_ref": f"imdb:{imdb_id}",
+                    "media_type": m_type,
+                    "title": title,
+                    "overview": f"Starring {cast}" if cast else None,
+                    "poster_url": poster,
+                    "release_date": release_date,
+                    "genres": [],
+                    "keywords": [title.lower()],
+                    "metadata_source": "imdb_suggest",
+                }
+            )
+        return results
 
     async def _search_tmdb(self, query: str, media_type: str) -> List[Dict[str, Any]]:
         endpoint = "search/multi" if media_type == "all" else f"search/{media_type}"
