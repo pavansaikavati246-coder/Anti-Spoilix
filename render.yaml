@@ -30,4 +30,4 @@ services:
       - key: INFERENCE_TIMEOUT_SECONDS
         value: "30.0"
       - key: TMDB_API_KEY
-        sync: false
+        value: ""
