@@ -3,9 +3,9 @@ name: Extension CI
 on:
   push:
     branches: [main]
-    paths: ["extension/**", "shared/**", ".github/workflows/frontend-ci.yml"]
+    paths: ["extension/**", "shared/**", "package.json", "package-lock.json", ".github/workflows/frontend-ci.yml"]
   pull_request:
-    paths: ["extension/**", "shared/**"]
+    paths: ["extension/**", "shared/**", "package.json", "package-lock.json"]
 
 jobs:
   build-and-test:
