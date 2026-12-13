@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   use_local_fallback: true,
   custom_keywords: [],
   protected_websites: [],
-  apiBaseUrl: "http://127.0.0.1:8000/api/v1",
+  apiBaseUrl: "https://anti-spoilix-backend.onrender.com/api/v1",
   authToken: null,
   userEmail: null,
   displayName: null,
