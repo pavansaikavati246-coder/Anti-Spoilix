@@ -5,6 +5,7 @@ from app.api.v1 import (
     analytics,
     auth,
     catalog,
+    dataset,
     detection,
     feedback,
     model,
@@ -23,6 +24,7 @@ api_router.include_router(catalog.router)
 api_router.include_router(watchlist.router)
 api_router.include_router(progress.router)
 api_router.include_router(detection.router)
+api_router.include_router(dataset.router)
 api_router.include_router(protection.router)
 api_router.include_router(analytics.router)
 api_router.include_router(feedback.router)

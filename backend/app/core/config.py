@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     TMDB_BASE_URL: str = "https://api.themoviedb.org/3"
     TMDB_TIMEOUT_SECONDS: float = 5.0
 
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-flash-lite-latest"
+    GEMINI_PROJECT_NUMBER: str = ""
+    GEMINI_TIMEOUT_SECONDS: float = 12.0
+    GEMINI_AUTO_LABEL_ENABLED: bool = True
+    DATASET_AUTO_CAPTURE_ENABLED: bool = True
+
     SUPABASE_URL: str = ""
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_PUBLISHABLE_KEY: str = ""

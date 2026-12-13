@@ -31,3 +31,11 @@ services:
         value: "30.0"
       - key: TMDB_API_KEY
         value: ""
+      - key: GEMINI_API_KEY
+        value: ""
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: GEMINI_AUTO_LABEL_ENABLED
+        value: "true"
+      - key: DATASET_AUTO_CAPTURE_ENABLED
+        value: "true"

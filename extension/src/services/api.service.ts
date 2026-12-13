@@ -276,3 +276,61 @@ export async function eraseMyCloudData(
 ): Promise<void> {
   await req(apiBaseUrl, "/users/me/data", authToken, { method: "DELETE" });
 }
+
+export interface DatasetSampleItem {
+  id: string;
+  text: string;
+  label: string;
+  severity: string;
+  category: string;
+  language: string;
+  content_title?: string | null;
+  source: string;
+  confidence: number;
+  verified: boolean;
+  gemini_rationale?: string | null;
+  domain?: string | null;
+  created_at: string;
+}
+
+export interface DatasetStats {
+  total_samples: number;
+  verified_samples: number;
+  live_captured_samples: number;
+  gemini_samples: number;
+  by_source: Record<string, number>;
+  by_label: Record<string, number>;
+  by_language: Record<string, number>;
+  gemini_configured: boolean;
+  gemini_model: string;
+  auto_capture_enabled: boolean;
+}
+
+export async function fetchDatasetStatsApi(apiBaseUrl: string): Promise<DatasetStats> {
+  return req<DatasetStats>(apiBaseUrl, "/dataset/stats", null);
+}
+
+export async function fetchDatasetSamplesApi(
+  apiBaseUrl: string,
+  authToken: string,
+  limit = 20
+): Promise<DatasetSampleItem[]> {
+  return req<DatasetSampleItem[]>(apiBaseUrl, `/dataset/samples?limit=${limit}`, authToken);
+}
+
+export async function expandDatasetWithGeminiApi(
+  apiBaseUrl: string,
+  authToken: string,
+  payload: { topic: string; languages: string[]; count: number }
+): Promise<{
+  inserted_count: number;
+  skipped_duplicates: number;
+  total_samples: number;
+  used_gemini: boolean;
+  samples: DatasetSampleItem[];
+}> {
+  return req(apiBaseUrl, "/dataset/expand", authToken, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models.audit import AuditLog
 from app.database.models.detection import DetectionFeedback
+from app.dataset.dataset_service import sync_feedback_to_dataset
 from app.schemas.feedback import FeedbackCreateRequest, FeedbackResponseSchema
 
 
@@ -35,6 +36,12 @@ async def submit_feedback(
     db.add(fb)
     await db.commit()
     await db.refresh(fb)
+    await sync_feedback_to_dataset(
+        db=db,
+        fingerprint=payload.fingerprint,
+        feedback_type=payload.feedback_type,
+        notes=payload.notes,
+    )
     return FeedbackResponseSchema(
         id=str(fb.id),
         domain=fb.domain,

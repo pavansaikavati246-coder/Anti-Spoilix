@@ -25,8 +25,11 @@ import { BrandShieldLogo } from "../components/BrandLogo";
 import {
   addWatchlistApi,
   eraseMyCloudData,
+  expandDatasetWithGeminiApi,
   fetchAnalyticsOverviewApi,
   fetchDailyAnalyticsApi,
+  fetchDatasetSamplesApi,
+  fetchDatasetStatsApi,
   fetchDetectionHistoryApi,
   fetchPublicStatsApi,
   fetchSuggestionsApi,
@@ -39,6 +42,8 @@ import {
   searchCatalogApi,
   updateProgressApi,
   type CatalogSearchItem,
+  type DatasetSampleItem,
+  type DatasetStats,
 } from "../services/api.service";
 import { extractSyncPayload } from "../services/protection.service";
 import { clearDecisionCache } from "../storage/cache-storage";
@@ -143,6 +148,10 @@ export const Options: React.FC = () => {
     model_version: string | null;
     algorithm: string | null;
   } | null>(null);
+  const [datasetStats, setDatasetStats] = useState<DatasetStats | null>(null);
+  const [datasetSamples, setDatasetSamples] = useState<DatasetSampleItem[]>([]);
+  const [expandTopic, setExpandTopic] = useState("");
+  const [expandingDataset, setExpandingDataset] = useState(false);
 
   const loadDynamicData = useCallback(
     async (loaded: ExtensionSettings, days: number) => {
@@ -154,27 +163,36 @@ export const Options: React.FC = () => {
       setLocalStats(statsLocal);
 
       try {
-        const pub = await fetchPublicStatsApi(loaded.apiBaseUrl);
+        const [pub, dsStats] = await Promise.all([
+          fetchPublicStatsApi(loaded.apiBaseUrl),
+          fetchDatasetStatsApi(loaded.apiBaseUrl),
+        ]);
         setPublicStats(pub);
+        setDatasetStats(dsStats);
       } catch {
         // Offline
       }
 
       if (!loaded.authToken) return;
       try {
-        const [sugg, ov, dly, hist, wl] = await Promise.all([
+        const [sugg, ov, dly, hist, wl, dsSamples] = await Promise.all([
           fetchSuggestionsApi(loaded.apiBaseUrl, loaded.authToken),
           fetchAnalyticsOverviewApi(loaded.apiBaseUrl, loaded.authToken),
           fetchDailyAnalyticsApi(loaded.apiBaseUrl, loaded.authToken, days),
           fetchDetectionHistoryApi(loaded.apiBaseUrl, loaded.authToken, 30),
           fetchWatchlistApi(loaded.apiBaseUrl, loaded.authToken),
+          fetchDatasetSamplesApi(loaded.apiBaseUrl, loaded.authToken, 12),
         ]);
         if (sugg.suggested_keyword) setSuggestedKw(sugg.suggested_keyword);
         if (sugg.suggested_domain) setSuggestedDom(sugg.suggested_domain);
+        if (sugg.suggested_titles?.length) {
+          setExpandTopic((prev) => prev || sugg.suggested_titles[0]);
+        }
         setOverview(ov);
         setDaily(dly);
         setHistory(hist);
         setWatchlist(wl);
+        setDatasetSamples(dsSamples);
       } catch {
         // Backend unreachable
       }
@@ -580,6 +598,128 @@ export const Options: React.FC = () => {
                     </button>
                   </div>
                 )}
+
+                <div className="space-y-4 border-t border-[#303451]/60 pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-lg font-bold">Infinite Live Dataset &amp; Gemini AI</h3>
+                      <p className="text-sm text-slate-400">
+                        New spoilers encountered while browsing are automatically deduplicated and saved to PostgreSQL.
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        datasetStats?.gemini_configured
+                          ? "bg-[#22C55E]/20 text-[#22C55E]"
+                          : "bg-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {datasetStats?.gemini_configured
+                        ? `Gemini Active (${datasetStats.gemini_model})`
+                        : "Gemini Optional Key Not Set"}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div className="rounded-xl border border-[#303451]/70 p-3">
+                      <div className="text-xs text-slate-400">Total DB Samples</div>
+                      <div className="text-xl font-bold text-white">
+                        {datasetStats?.total_samples ?? 0}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#303451]/70 p-3">
+                      <div className="text-xs text-slate-400">Live Captured</div>
+                      <div className="text-xl font-bold text-[#A855F7]">
+                        {datasetStats?.live_captured_samples ?? 0}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#303451]/70 p-3">
+                      <div className="text-xs text-slate-400">Gemini Verified/Gen</div>
+                      <div className="text-xl font-bold text-[#22C55E]">
+                        {datasetStats?.gemini_samples ?? 0}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#303451]/70 p-3">
+                      <div className="text-xs text-slate-400">Verified Total</div>
+                      <div className="text-xl font-bold text-white">
+                        {datasetStats?.verified_samples ?? 0}
+                      </div>
+                    </div>
+                  </div>
+
+                  {settings.authToken && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={expandTopic}
+                          onChange={(e) => setExpandTopic(e.target.value)}
+                          placeholder="Movie / Series / Anime topic for Gemini expansion..."
+                          className={`${inputCls} flex-1 min-w-[220px]`}
+                        />
+                        <button
+                          type="button"
+                          disabled={expandingDataset}
+                          onClick={async () => {
+                            if (!settings.authToken) return;
+                            setExpandingDataset(true);
+                            try {
+                              const res = await expandDatasetWithGeminiApi(
+                                settings.apiBaseUrl,
+                                settings.authToken,
+                                {
+                                  topic: expandTopic.trim() || "Latest Movies and Series",
+                                  languages: ["en", "hi", "hi-Latn", "te", "ta", "ml"],
+                                  count: 8,
+                                }
+                              );
+                              await loadDynamicData(settings, daysRange);
+                              notify(
+                                res.used_gemini
+                                  ? `Gemini added ${res.inserted_count} new samples (total: ${res.total_samples})`
+                                  : "Gemini API key not configured on backend."
+                              );
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : "Dataset expansion failed");
+                            } finally {
+                              setExpandingDataset(false);
+                            }
+                          }}
+                          className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          {expandingDataset ? "Generating..." : "Expand Dataset with Gemini"}
+                        </button>
+                      </div>
+
+                      {datasetSamples.length > 0 && (
+                        <div className="max-h-60 space-y-2 overflow-y-auto rounded-xl border border-[#303451]/70 p-3">
+                          {datasetSamples.map((s) => (
+                            <div
+                              key={s.id}
+                              className="flex flex-col gap-1 border-b border-[#303451]/40 pb-2 last:border-b-0 last:pb-0"
+                            >
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="rounded bg-[#7C3AED]/20 px-2 py-0.5 font-semibold text-[#A855F7]">
+                                  {s.label}
+                                </span>
+                                <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+                                  {s.language}
+                                </span>
+                                <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+                                  {s.source}
+                                </span>
+                                {s.content_title && (
+                                  <span className="text-slate-400">{s.content_title}</span>
+                                )}
+                              </div>
+                              <div className="text-sm text-slate-200">{s.text}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -17,6 +17,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.core.rate_limiter import rate_limiter
 from app.database.base import Base
 from app.database.connection import get_db
+from app.integrations.gemini_client import GeminiClient
 from app.integrations.inference_client import InferenceClient
 from app.main import app
 from ai_engine.inference.predictor import SpoilerPredictor
@@ -57,8 +58,12 @@ async def client(test_session_factory, monkeypatch):
     async def real_inprocess_health(self):
         return {"status": "healthy", "model_loaded": True, "model_version": "1.0.0"}
 
+    async def no_network_gemini_classify(self, text, context_title=None):
+        return None
+
     monkeypatch.setattr(InferenceClient, "predict_batch", real_inprocess_predict)
     monkeypatch.setattr(InferenceClient, "health", real_inprocess_health)
+    monkeypatch.setattr(GeminiClient, "classify_spoiler", no_network_gemini_classify)
     app.dependency_overrides[get_db] = override_get_db
 
     transport = ASGITransport(app=app)

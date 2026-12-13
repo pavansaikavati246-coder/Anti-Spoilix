@@ -1,5 +1,5 @@
 from typing import List
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import AuthenticatedPrincipal, get_current_principal, get_db
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/detection", tags=["Detection"], dependencies=[Depend
 @router.post("/analyze", response_model=DetectionDecisionSchema)
 async def analyze_single(
     payload: SingleDetectionRequestSchema,
+    background_tasks: BackgroundTasks,
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> DetectionDecisionSchema:
@@ -35,17 +36,22 @@ async def analyze_single(
             )
         ],
     )
-    resp = await analyze_batch(db=db, user_id=principal.user_id, payload=batch_req)
+    resp = await analyze_batch(
+        db=db, user_id=principal.user_id, payload=batch_req, background_tasks=background_tasks
+    )
     return resp.decisions[0]
 
 
 @router.post("/batch", response_model=BatchDetectionResponseSchema)
 async def analyze_batch_route(
     payload: BatchDetectionRequestSchema,
+    background_tasks: BackgroundTasks,
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> BatchDetectionResponseSchema:
-    return await analyze_batch(db=db, user_id=principal.user_id, payload=payload)
+    return await analyze_batch(
+        db=db, user_id=principal.user_id, payload=payload, background_tasks=background_tasks
+    )
 
 
 @router.get("/history", response_model=List[DetectionHistoryEntrySchema])

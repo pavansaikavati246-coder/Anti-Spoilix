@@ -1,18 +1,24 @@
 from datetime import date
 import time
-from typing import List
+from typing import Any, Dict, List, Optional
 import uuid
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.database.models.analytics import AggregatedStatistic, AnalyticsEvent
 from app.database.models.catalog import ContentCatalog
 from app.database.models.detection import DetectionEvent, DetectionHistory
+from app.dataset.dataset_service import (
+    enrich_captured_samples_with_gemini,
+    save_live_captured_samples,
+)
 from app.detection.batch_processor import classify_with_cache
 from app.detection.context_builder import build_user_protection_context
 from app.detection.fingerprint import compute_fingerprint
+from app.integrations.gemini_client import GeminiClient
 from app.monitoring.metrics import metrics_store
 from app.protection.policy_engine import evaluate_protection_policy
 from app.schemas.detection import (
@@ -27,6 +33,7 @@ async def analyze_batch(
     db: AsyncSession,
     user_id: uuid.UUID,
     payload: BatchDetectionRequestSchema,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> BatchDetectionResponseSchema:
     t0 = time.perf_counter()
     request_id = f"req_{uuid.uuid4().hex[:16]}"
@@ -54,6 +61,7 @@ async def analyze_batch(
         ) from exc
 
     decisions: List[DetectionDecisionSchema] = []
+    capture_candidates: List[Dict[str, Any]] = []
     spoiler_count = 0
     blocked_count = 0
 
@@ -140,6 +148,19 @@ async def analyze_batch(
                 detection_event_id=event_id_str,
             )
         )
+        capture_candidates.append(
+            {
+                "fingerprint": item["fingerprint"],
+                "text": item["text"],
+                "context_title": item.get("context_title"),
+                "matched_title": matched_title,
+                "is_spoiler": is_spoiler,
+                "severity": ml_pred["severity"],
+                "category": ml_pred["category"],
+                "confidence": float(ml_pred["confidence"]),
+                "language": ml_pred.get("language", "en"),
+            }
+        )
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     metrics_store.record_detection(latency_ms=latency_ms, spoilers=spoiler_count, blocked=blocked_count)
@@ -190,6 +211,24 @@ async def analyze_batch(
         )
 
     await db.commit()
+
+    newly_captured: List[Dict[str, Any]] = []
+    if analytics_opt_in and store_history and capture_candidates:
+        newly_captured = await save_live_captured_samples(
+            db=db,
+            items=capture_candidates,
+            domain=payload.domain,
+            user_id=user_id,
+        )
+
+    settings = get_settings()
+    if (
+        background_tasks is not None
+        and newly_captured
+        and GeminiClient().is_configured
+        and settings.GEMINI_AUTO_LABEL_ENABLED
+    ):
+        background_tasks.add_task(enrich_captured_samples_with_gemini, newly_captured)
 
     return BatchDetectionResponseSchema(
         request_id=request_id,

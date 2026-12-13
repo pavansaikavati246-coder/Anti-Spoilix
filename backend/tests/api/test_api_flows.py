@@ -73,6 +73,11 @@ async def test_full_user_lifecycle_catalog_watchlist_detection_analytics(client)
     assert decisions[1]["action"] == "blur"
     event_id = decisions[1]["detection_event_id"]
 
+    # 3b. Verify new spoiler was automatically captured into dataset DB
+    ds_after_det = await client.get("/api/v1/dataset/stats")
+    assert ds_after_det.status_code == 200
+    assert ds_after_det.json()["live_captured_samples"] >= 1
+
     # 4. Analytics & Detection History
     overview = await client.get("/api/v1/analytics/overview", headers=headers)
     assert overview.status_code == 200
@@ -106,6 +111,17 @@ async def test_full_user_lifecycle_catalog_watchlist_detection_analytics(client)
     pub = await client.get("/api/v1/public/stats")
     assert pub.status_code == 200
     assert pub.json()["catalog_titles"] >= 1
+    assert pub.json()["dataset_samples"] >= 1
+
+    # 6b. Infinite Dataset reflects feedback correction -> user_feedback
+    ds_stats = await client.get("/api/v1/dataset/stats")
+    assert ds_stats.status_code == 200
+    assert ds_stats.json()["by_source"].get("user_feedback", 0) >= 1
+
+    ds_samples = await client.get("/api/v1/dataset/samples?limit=20", headers=headers)
+    assert ds_samples.status_code == 200
+    captured_sources = {row["source"] for row in ds_samples.json()}
+    assert "user_feedback" in captured_sources
 
     # 7. Privacy Right-to-Erasure
     erased = await client.delete("/api/v1/users/me/data", headers=headers)

@@ -13,9 +13,9 @@ from ai_engine.training.train_test_split import split_dataset_leak_free
 from ai_engine.training.training_config import TrainingConfig
 
 
-def run_training(config: TrainingConfig | None = None) -> dict:
+def run_training(config: TrainingConfig | None = None, include_env_db: bool = True) -> dict:
     cfg = config or TrainingConfig()
-    df = load_spoiler_dataset(cfg.dataset_path)
+    df = load_spoiler_dataset(cfg.dataset_path, include_env_db=include_env_db)
     train_df, val_df, test_df = split_dataset_leak_free(
         df,
         test_size=cfg.test_size,

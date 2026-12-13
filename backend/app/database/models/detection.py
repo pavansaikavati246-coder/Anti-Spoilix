@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Uuid
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -52,3 +52,25 @@ class DetectionFeedback(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     review_status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SpoilerDatasetSample(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Continuously growing multilingual spoiler dataset stored in PostgreSQL."""
+
+    __tablename__ = "spoiler_dataset_samples"
+
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    text_fingerprint: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), index=True, nullable=False)
+    language: Mapped[str] = mapped_column(String(24), default="en", index=True, nullable=False)
+    content_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    source: Mapped[str] = mapped_column(String(48), default="live_detection", index=True, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.8, nullable=False)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    gemini_rationale: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
