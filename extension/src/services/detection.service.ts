@@ -104,6 +104,28 @@ export async function analyzeBatchWithFallback(
       decision = { ...decision, element_id: item.element_id };
     }
 
+    // Enforce Supabase custom keywords & global blocklist immediately even for cached/cloud allow results
+    const lowerText = item.text.toLowerCase();
+    const matchedGlobal = (settings.globalBlocklist ?? []).find((t) =>
+      lowerText.includes(t.toLowerCase())
+    );
+    const matchedKw = settings.custom_keywords.find((k) =>
+      lowerText.includes(k.keyword.toLowerCase())
+    );
+    if (decision.action === "allow" && (matchedGlobal || matchedKw)) {
+      const term = matchedGlobal ?? matchedKw!.keyword;
+      decision = {
+        ...decision,
+        is_spoiler: true,
+        severity: "potential_spoiler",
+        category: "plot_twist",
+        confidence: Math.max(decision.confidence, 0.88),
+        action: settings.auto_blur ? "blur" : "hide",
+        reason: matchedGlobal ? `global_blocklist:${term}` : `custom_keyword:${term}`,
+        matched_title: term,
+      };
+    }
+
     if (
       decision.action !== "allow" &&
       settings.disabledCategories.includes(decision.category)

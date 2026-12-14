@@ -11,8 +11,13 @@ export type AIStatusState =
 export interface ExtensionSettings extends ProtectionRulesConfig {
   apiBaseUrl: string;
   authToken: string | null;
+  userId: string | null;
   userEmail: string | null;
   displayName: string | null;
+  userRole: string;
+  preferredLanguage?: string;
+  bio?: string;
+  globalBlocklist: string[];
   theme: "dark" | "light";
   showWarningBadge: boolean;
   telemetryOptIn: boolean;

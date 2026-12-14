@@ -42,7 +42,9 @@
     "https://news.ycombinator.com/*",
     "http://127.0.0.1/*",
     "http://localhost/*",
-    "https://*.onrender.com/*"
+    "https://*.onrender.com/*",
+    "https://*.supabase.co/*",
+    "wss://*.supabase.co/*"
   ],
   "content_scripts": [
     {

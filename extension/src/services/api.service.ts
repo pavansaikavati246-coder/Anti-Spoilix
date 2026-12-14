@@ -69,9 +69,11 @@ export async function probeBackendModelHealth(apiBaseUrl: string): Promise<{
   model_version: string | null;
   algorithm: string | null;
 }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const rootUrl = apiBaseUrl.replace(/\/api\/v1\/?$/, "");
-    const resp = await fetch(`${rootUrl}/health`);
+    const resp = await fetch(`${rootUrl}/health`, { signal: controller.signal });
     if (!resp.ok) throw new Error("Unhealthy");
     const data = await resp.json();
     const inf = data?.inference ?? {};
@@ -83,6 +85,8 @@ export async function probeBackendModelHealth(apiBaseUrl: string): Promise<{
     };
   } catch {
     return { reachable: false, model_loaded: false, model_version: null, algorithm: null };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

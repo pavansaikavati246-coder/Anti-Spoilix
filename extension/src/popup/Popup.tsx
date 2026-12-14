@@ -7,6 +7,7 @@ import {
   Check,
   Info,
   ListFilter,
+  LogOut,
   Minus,
   Plus,
   Search,
@@ -28,6 +29,19 @@ import {
   updateProgressApi,
   type CatalogSearchItem,
 } from "../services/api.service";
+import {
+  addSpoilerInSupabase,
+  addWatchlistToSupabase,
+  fetchSupabaseSyncBundle,
+  isSupabaseConfigured,
+  removeWatchlistFromSupabase,
+  searchCatalogInSupabase,
+  subscribeToUserRealtime,
+  supabaseSignIn,
+  supabaseSignOut,
+  supabaseSignUp,
+  updateProgressInSupabase,
+} from "../services/supabase.service";
 import { saveExtensionSettings } from "../storage/settings-storage";
 import type { AIStatusState, ExtensionSettings, LocalProtectionStats } from "../types";
 
@@ -76,26 +90,55 @@ export const Popup: React.FC = () => {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
+  const [spoilerKw, setSpoilerKw] = useState("");
+  const [spoilerMovie, setSpoilerMovie] = useState("");
+  const [spoilerSavedMsg, setSpoilerSavedMsg] = useState<string | null>(null);
 
   const loadRemoteUserState = useCallback(async (snap: StatusSnapshot) => {
-    if (!snap.settings.authToken) {
+    if (!snap.settings.authToken && !snap.settings.userId) {
       setWatchlist([]);
       setCloudStats(null);
       return;
     }
+
+    if (snap.settings.userId && isSupabaseConfigured()) {
+      try {
+        const bundle = await fetchSupabaseSyncBundle(snap.settings.userId);
+        if (bundle) {
+          setWatchlist(bundle.watchlist);
+          setCloudStats(bundle.cloudStats);
+          if (bundle.watchlist.length > 0) {
+            setSearchPlaceholder(
+              `Search catalog (${bundle.watchlist
+                .slice(0, 2)
+                .map((w) => w.title)
+                .join(", ")})...`
+            );
+          }
+          await saveExtensionSettings(bundle.settingsPatch);
+        }
+      } catch {
+        // Ignore transient Supabase read errors
+      }
+      return;
+    }
+
+    if (!snap.settings.authToken) return;
     try {
       const [wl, ov, sugg] = await Promise.all([
         fetchWatchlistApi(snap.settings.apiBaseUrl, snap.settings.authToken),
         fetchAnalyticsOverviewApi(snap.settings.apiBaseUrl, snap.settings.authToken),
         fetchSuggestionsApi(snap.settings.apiBaseUrl, snap.settings.authToken),
       ]);
-      setWatchlist(wl);
+      if (!snap.settings.userId || !isSupabaseConfigured()) {
+        setWatchlist(wl);
+      }
       setCloudStats(ov);
       if (sugg.suggested_titles?.length) {
         setSearchPlaceholder(`Search catalog (${sugg.suggested_titles.slice(0, 2).join(", ")})...`);
       }
     } catch {
-      // Offline — keep local stats
+      // Offline — keep Supabase / local stats
     }
   }, []);
 
@@ -110,6 +153,20 @@ export const Popup: React.FC = () => {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const uid = snapshot?.settings.userId;
+    if (!uid || !isSupabaseConfigured()) return;
+    return subscribeToUserRealtime(uid, () => {
+      void fetchSupabaseSyncBundle(uid).then(async (bundle) => {
+        if (!bundle) return;
+        setWatchlist(bundle.watchlist);
+        await saveExtensionSettings(bundle.settingsPatch);
+        const snap = await queryStatus();
+        if (snap) setSnapshot(snap);
+      });
+    });
+  }, [snapshot?.settings.userId]);
 
   if (!snapshot) {
     return (
@@ -148,15 +205,34 @@ export const Popup: React.FC = () => {
     e.preventDefault();
     setAuthError(null);
     try {
-      const res =
-        authMode === "login"
-          ? await loginAccount(settings.apiBaseUrl, email, password)
-          : await registerAccount(settings.apiBaseUrl, email, password, displayName);
-      await saveExtensionSettings({
-        authToken: res.tokens.access_token,
-        userEmail: res.user.email,
-        displayName: res.user.display_name,
-      });
+      if (isSupabaseConfigured()) {
+        const res =
+          authMode === "login"
+            ? await supabaseSignIn(email, password)
+            : await supabaseSignUp(email, password, displayName);
+        if (res.confirmationRequired || !res.accessToken) {
+          setAuthError("Check your email inbox to confirm your account, then sign in.");
+          return;
+        }
+        await saveExtensionSettings({
+          userId: res.userId,
+          authToken: res.accessToken,
+          userEmail: res.email,
+          displayName: res.displayName,
+          userRole: res.role,
+        });
+      } else {
+        const res =
+          authMode === "login"
+            ? await loginAccount(settings.apiBaseUrl, email, password)
+            : await registerAccount(settings.apiBaseUrl, email, password, displayName);
+        await saveExtensionSettings({
+          userId: res.user.id,
+          authToken: res.tokens.access_token,
+          userEmail: res.user.email,
+          displayName: res.user.display_name,
+        });
+      }
       setPassword("");
       await sendAction("SYNC_SETTINGS");
       await refresh();
@@ -165,16 +241,44 @@ export const Popup: React.FC = () => {
     }
   };
 
+  const handleSignOut = async () => {
+    await supabaseSignOut();
+    await saveExtensionSettings({
+      userId: null,
+      authToken: null,
+      userEmail: null,
+      displayName: null,
+      custom_keywords: [],
+      protected_websites: [],
+    });
+    setWatchlist([]);
+    setCloudStats(null);
+    await refresh();
+  };
+
   const runSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!settings.authToken) return;
-    const rows = await searchCatalogApi(settings.apiBaseUrl, settings.authToken, searchQ);
-    setSearchResults(rows);
+    if (!settings.authToken && !settings.userId) return;
+    try {
+      if (settings.authToken) {
+        const rows = await searchCatalogApi(settings.apiBaseUrl, settings.authToken, searchQ);
+        setSearchResults(rows);
+        return;
+      }
+    } catch {
+      // Fallback to direct Supabase catalog query if backend rejects/unreachable
+    }
+    const supaRows = await searchCatalogInSupabase(searchQ);
+    setSearchResults(supaRows);
   };
 
   const trackTitle = async (item: CatalogSearchItem) => {
-    if (!settings.authToken) return;
-    await addWatchlistApi(settings.apiBaseUrl, settings.authToken, item.id, item.media_type);
+    if (!settings.authToken && !settings.userId) return;
+    if (settings.userId && isSupabaseConfigured()) {
+      await addWatchlistToSupabase(settings.userId, item.id);
+    } else if (settings.authToken) {
+      await addWatchlistApi(settings.apiBaseUrl, settings.authToken, item.id, item.media_type);
+    }
     await refresh();
   };
 
@@ -184,7 +288,7 @@ export const Popup: React.FC = () => {
     episode: number,
     completed: boolean
   ) => {
-    if (!settings.authToken) return;
+    if (!settings.authToken && !settings.userId) return;
     const nextSeason = Math.max(1, season);
     const nextEpisode = Math.max(0, episode);
     setWatchlist((prev) =>
@@ -200,12 +304,17 @@ export const Popup: React.FC = () => {
           : w
       )
     );
-    await updateProgressApi(settings.apiBaseUrl, settings.authToken, entry.content_id, {
+    const progressPayload = {
       current_season: nextSeason,
       current_episode: nextEpisode,
       is_completed: completed,
       status: completed ? "completed" : "watching",
-    });
+    };
+    if (settings.userId && isSupabaseConfigured()) {
+      await updateProgressInSupabase(settings.userId, entry.content_id, progressPayload);
+    } else if (settings.authToken) {
+      await updateProgressApi(settings.apiBaseUrl, settings.authToken, entry.content_id, progressPayload);
+    }
     await refresh();
   };
 
@@ -432,9 +541,22 @@ export const Popup: React.FC = () => {
             >
               <ArrowLeft className="h-4 w-4" /> Back to Shield
             </button>
-            <span className="text-xs text-slate-400">
-              {settings.userEmail ?? "Not signed in"}
-            </span>
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>
+                {settings.displayName ?? settings.userEmail ?? "Not signed in"}
+                {settings.userId ? ` (${settings.userRole})` : ""}
+              </span>
+              {(settings.authToken || settings.userId) && (
+                <button
+                  type="button"
+                  title="Sign Out"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#303451] px-2 py-0.5 text-slate-300 hover:border-[#EF4444] hover:text-[#EF4444]"
+                >
+                  <LogOut className="h-3 w-3" /> Sign Out
+                </button>
+              )}
+            </div>
           </div>
 
           {!settings.authToken ? (
@@ -514,6 +636,51 @@ export const Popup: React.FC = () => {
                 </button>
               </form>
 
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!settings.userId || !spoilerKw.trim() || !spoilerMovie.trim()) return;
+                  await addSpoilerInSupabase(settings.userId, spoilerKw, spoilerMovie);
+                  setSpoilerKw("");
+                  setSpoilerMovie("");
+                  setSpoilerSavedMsg("Spoiler keyword shared in Realtime!");
+                  setTimeout(() => setSpoilerSavedMsg(null), 3000);
+                  await refresh();
+                }}
+                className="space-y-1.5 rounded-xl border border-[#303451] bg-[#151A2E]/75 p-2.5"
+              >
+                <div className="text-xs font-semibold text-[#A855F7]">
+                  Add Spoiler (Blocks Keyword via Realtime)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    value={spoilerKw}
+                    onChange={(e) => setSpoilerKw(e.target.value)}
+                    placeholder="Keyword (e.g. Kattappa)"
+                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2.5 py-1.5 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={spoilerMovie}
+                    onChange={(e) => setSpoilerMovie(e.target.value)}
+                    placeholder="Movie / Show"
+                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-[#22C55E]">{spoilerSavedMsg ?? ""}</span>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[#7C3AED] px-3 py-1 text-xs font-semibold text-white"
+                  >
+                    Block Spoiler
+                  </button>
+                </div>
+              </form>
+
               {searchResults.length > 0 && (
                 <div className="space-y-1.5 rounded-xl border border-[#303451] bg-[#151A2E]/75 p-2.5">
                   {searchResults.slice(0, 4).map((item) => (
@@ -546,13 +713,13 @@ export const Popup: React.FC = () => {
                     <span className="truncate font-semibold">{entry.title}</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        void removeWatchlistApi(
-                          settings.apiBaseUrl,
-                          settings.authToken!,
-                          entry.id
-                        ).then(() => refresh())
-                      }
+                      onClick={() => {
+                        const doRemove =
+                          settings.userId && isSupabaseConfigured()
+                            ? removeWatchlistFromSupabase(settings.userId, entry.id)
+                            : removeWatchlistApi(settings.apiBaseUrl, settings.authToken!, entry.id);
+                        void doRemove.then(() => refresh());
+                      }}
                       className="text-slate-400 hover:text-[#EF4444]"
                     >
                       <Trash2 className="h-4 w-4" />

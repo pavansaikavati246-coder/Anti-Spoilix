@@ -20,6 +20,7 @@ build/
 coverage/
 *.tsbuildinfo
 apps/extension/dist-zip/
+.vercel/
 
 # ML Datasets & Large Artifacts (do not commit restricted/raw datasets or large binaries)
 ai_engine/datasets/raw/*.csv

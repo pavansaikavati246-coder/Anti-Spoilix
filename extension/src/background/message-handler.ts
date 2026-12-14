@@ -7,6 +7,7 @@ import {
 import { analyzeBatchWithFallback } from "../services/detection.service";
 import { extractSyncPayload, toggleSiteAllowlist } from "../services/protection.service";
 import { syncRulesFromBackend } from "../services/sync.service";
+import { syncSettingsToSupabase } from "../services/supabase.service";
 import { markFingerprintSafe } from "../storage/cache-storage";
 import {
   loadExtensionSettings,
@@ -61,6 +62,13 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
     case "SET_ENABLED": {
       const enabled = Boolean((message.payload as { enabled: boolean })?.enabled);
       const updated = await saveExtensionSettings({ enabled });
+      if (updated.userId) {
+        try {
+          await syncSettingsToSupabase(updated.userId, updated);
+        } catch {
+          // Local state preserved
+        }
+      }
       if (updated.authToken) {
         try {
           await pushRemoteProtectionRules(
@@ -88,6 +96,13 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
     case "SET_SENSITIVITY": {
       const sensitivity = (message.payload as { sensitivity: SensitivityLevel })?.sensitivity;
       const updated = await saveExtensionSettings({ sensitivity });
+      if (updated.userId) {
+        try {
+          await syncSettingsToSupabase(updated.userId, updated);
+        } catch {
+          // Local state preserved
+        }
+      }
       if (updated.authToken) {
         try {
           await pushRemoteProtectionRules(
@@ -105,6 +120,14 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
     case "TOGGLE_SITE": {
       const domain = String((message.payload as { domain: string })?.domain ?? "");
       const protectedNow = await toggleSiteAllowlist(domain);
+      const updated = await loadExtensionSettings();
+      if (updated.userId) {
+        try {
+          await syncSettingsToSupabase(updated.userId, updated);
+        } catch {
+          // Local state preserved
+        }
+      }
       return { domain, isProtected: protectedNow };
     }
 

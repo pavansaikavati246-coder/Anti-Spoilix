@@ -14,6 +14,7 @@ async function runBuild() {
   // Pass 2: Build Background Service Worker as a single self-contained ES module
   await build({
     configFile: false,
+    envDir: resolve(rootDir, ".."),
     publicDir: false,
     build: {
       outDir: resolve(rootDir, "dist/background"),
@@ -34,6 +35,7 @@ async function runBuild() {
   // Pass 3: Build Content Script as a self-contained IIFE (required for MV3 classic content_scripts)
   await build({
     configFile: false,
+    envDir: resolve(rootDir, ".."),
     publicDir: false,
     build: {
       outDir: resolve(rootDir, "dist/content"),

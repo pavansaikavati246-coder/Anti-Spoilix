@@ -67,8 +67,9 @@ export function runLocalFallbackDetection(
   }
 
   return items.map((item) => {
+    const lowerText = item.text.toLowerCase();
     const customMatch = settings.custom_keywords.find((kw) =>
-      item.text.toLowerCase().includes(kw.keyword.toLowerCase())
+      lowerText.includes(kw.keyword.toLowerCase())
     );
     if (customMatch) {
       return {
@@ -81,6 +82,25 @@ export function runLocalFallbackDetection(
         action: settings.auto_blur ? "blur" : "hide",
         reason: `local_keyword:${customMatch.keyword}`,
         matched_title: customMatch.keyword,
+        detected_entities: [],
+        mode: "local_fallback",
+      };
+    }
+
+    const globalMatch = (settings.globalBlocklist ?? []).find((term) =>
+      lowerText.includes(term.toLowerCase())
+    );
+    if (globalMatch) {
+      return {
+        element_id: item.element_id,
+        fingerprint: item.fingerprint,
+        is_spoiler: true,
+        severity: "major_spoiler",
+        category: "plot_twist",
+        confidence: 0.9,
+        action: settings.auto_blur ? "blur" : "hide",
+        reason: `global_blocklist:${globalMatch}`,
+        matched_title: globalMatch,
         detected_entities: [],
         mode: "local_fallback",
       };

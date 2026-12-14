@@ -9,6 +9,7 @@ import {
   Home,
   Info,
   Lock,
+  LogOut,
   Minus,
   Moon,
   Palette,
@@ -38,6 +39,7 @@ import {
   postFeedback,
   probeBackendModelHealth,
   pushRemoteProtectionRules,
+  registerAccount,
   removeWatchlistApi,
   searchCatalogApi,
   updateProgressApi,
@@ -45,6 +47,21 @@ import {
   type DatasetSampleItem,
   type DatasetStats,
 } from "../services/api.service";
+import {
+  addSpoilerInSupabase,
+  addWatchlistToSupabase,
+  fetchSupabaseSyncBundle,
+  isSupabaseConfigured,
+  removeWatchlistFromSupabase,
+  searchCatalogInSupabase,
+  subscribeToUserRealtime,
+  supabaseSignIn,
+  supabaseSignOut,
+  supabaseSignUp,
+  syncSettingsToSupabase,
+  updateProgressInSupabase,
+  updateUserProfileInSupabase,
+} from "../services/supabase.service";
 import { extractSyncPayload } from "../services/protection.service";
 import { clearDecisionCache } from "../storage/cache-storage";
 import {
@@ -73,7 +90,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ c
   { id: "websites", label: "Website Management", icon: Globe },
   { id: "watchlist", label: "Watchlist & Progress", icon: BookmarkCheck },
   { id: "history", label: "History & Analytics", icon: BarChart3 },
-  { id: "privacy", label: "Privacy & Data", icon: Lock },
+  { id: "privacy", label: "Profile & Privacy", icon: Lock },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "about", label: "About", icon: Info },
 ];
@@ -104,6 +121,13 @@ export const Options: React.FC = () => {
   const [siteTab, setSiteTab] = useState<"protected" | "excluded">("protected");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  const [registerName, setRegisterName] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [profileDisplayName, setProfileDisplayName] = useState("");
+  const [profileLang, setProfileLang] = useState("en");
+  const [profileBio, setProfileBio] = useState("");
+  const [spoilerKeyword, setSpoilerKeyword] = useState("");
+  const [spoilerMovie, setSpoilerMovie] = useState("");
   const [suggestedKw, setSuggestedKw] = useState("");
   const [suggestedDom, setSuggestedDom] = useState("");
 
@@ -173,6 +197,33 @@ export const Options: React.FC = () => {
         // Offline
       }
 
+      if (loaded.userId && isSupabaseConfigured()) {
+        try {
+          const bundle = await fetchSupabaseSyncBundle(loaded.userId);
+          if (bundle) {
+            setWatchlist(bundle.watchlist);
+            setOverview((prev) =>
+              prev ?? {
+                pages_protected: bundle.cloudStats.pages_protected,
+                items_analyzed: 0,
+                spoilers_detected: bundle.cloudStats.spoilers_detected,
+                spoilers_blocked: bundle.cloudStats.spoilers_blocked,
+                supported_websites_count: bundle.settingsPatch.protected_websites?.length ?? 0,
+                category_breakdown: {},
+              }
+            );
+            const merged = { ...loaded, ...bundle.settingsPatch };
+            setSettings(merged);
+            setProfileDisplayName(merged.displayName ?? "");
+            setProfileLang(merged.preferredLanguage ?? "en");
+            setProfileBio(merged.bio ?? "");
+            await saveExtensionSettings(bundle.settingsPatch);
+          }
+        } catch {
+          // Ignore transient Supabase read failure
+        }
+      }
+
       if (!loaded.authToken) return;
       try {
         const [sugg, ov, dly, hist, wl, dsSamples] = await Promise.all([
@@ -191,7 +242,9 @@ export const Options: React.FC = () => {
         setOverview(ov);
         setDaily(dly);
         setHistory(hist);
-        setWatchlist(wl);
+        if (!loaded.userId || !isSupabaseConfigured()) {
+          setWatchlist(wl);
+        }
         setDatasetSamples(dsSamples);
       } catch {
         // Backend unreachable
@@ -203,9 +256,29 @@ export const Options: React.FC = () => {
   useEffect(() => {
     void loadExtensionSettings().then(async (loaded) => {
       setSettings(loaded);
+      setProfileDisplayName(loaded.displayName ?? "");
+      setProfileLang(loaded.preferredLanguage ?? "en");
+      setProfileBio(loaded.bio ?? "");
       await loadDynamicData(loaded, daysRange);
     });
   }, [daysRange, loadDynamicData]);
+
+  useEffect(() => {
+    if (!settings.userId || !isSupabaseConfigured()) return;
+    const uid = settings.userId;
+    return subscribeToUserRealtime(uid, () => {
+      void fetchSupabaseSyncBundle(uid).then(async (bundle) => {
+        if (!bundle) return;
+        setWatchlist(bundle.watchlist);
+        await saveExtensionSettings(bundle.settingsPatch);
+        const loaded = await loadExtensionSettings();
+        setSettings(loaded);
+        setProfileDisplayName(loaded.displayName ?? "");
+        setProfileLang(loaded.preferredLanguage ?? "en");
+        setProfileBio(loaded.bio ?? "");
+      });
+    });
+  }, [settings.userId]);
 
   const notify = (msg: string) => {
     setSavedBanner(msg);
@@ -215,6 +288,15 @@ export const Options: React.FC = () => {
   const persist = async (next: ExtensionSettings) => {
     setSettings(next);
     await saveExtensionSettings(next);
+    let syncedToSupabase = false;
+    if (next.userId && isSupabaseConfigured()) {
+      try {
+        await syncSettingsToSupabase(next.userId, next);
+        syncedToSupabase = true;
+      } catch {
+        // Continue to backend fallback
+      }
+    }
     if (next.authToken) {
       try {
         await pushRemoteProtectionRules(
@@ -222,9 +304,17 @@ export const Options: React.FC = () => {
           next.authToken,
           extractSyncPayload(next)
         );
-        notify("Changes saved and synced to Anti-Spoilix backend.");
+        notify(
+          syncedToSupabase
+            ? "Changes saved and synced live to Supabase + Backend."
+            : "Changes saved and synced to Anti-Spoilix backend."
+        );
       } catch {
-        notify("Saved locally (backend offline — will sync later).");
+        notify(
+          syncedToSupabase
+            ? "Synced to Supabase (AI backend offline — local fallback active)."
+            : "Saved locally (backend offline — will sync later)."
+        );
       }
     } else {
       notify("Changes saved locally in Chrome Storage.");
@@ -234,6 +324,7 @@ export const Options: React.FC = () => {
   const resetDefaults = async () => {
     const reset: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
+      userId: settings.userId,
       authToken: settings.authToken,
       userEmail: settings.userEmail,
       displayName: settings.displayName,
@@ -244,19 +335,65 @@ export const Options: React.FC = () => {
   const signInAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const data = await loginAccount(settings.apiBaseUrl, loginEmail, loginPassword);
-      const updated: ExtensionSettings = {
-        ...settings,
-        authToken: data.tokens.access_token,
-        userEmail: data.user.email,
-        displayName: data.user.display_name,
-      };
+      let updated: ExtensionSettings;
+      if (isSupabaseConfigured()) {
+        const data =
+          authMode === "login"
+            ? await supabaseSignIn(loginEmail, loginPassword)
+            : await supabaseSignUp(loginEmail, loginPassword, registerName);
+        if (data.confirmationRequired || !data.accessToken) {
+          notify("Check your email inbox to confirm your Supabase account, then sign in.");
+          return;
+        }
+        updated = {
+          ...settings,
+          userId: data.userId,
+          authToken: data.accessToken,
+          userEmail: data.email,
+          displayName: data.displayName,
+          userRole: data.role,
+        };
+      } else {
+        const data =
+          authMode === "login"
+            ? await loginAccount(settings.apiBaseUrl, loginEmail, loginPassword)
+            : await registerAccount(settings.apiBaseUrl, loginEmail, loginPassword, registerName);
+        updated = {
+          ...settings,
+          userId: data.user.id,
+          authToken: data.tokens.access_token,
+          userEmail: data.user.email,
+          displayName: data.user.display_name,
+        };
+      }
       setLoginPassword("");
-      await persist(updated);
+      setSettings(updated);
+      await saveExtensionSettings(updated);
       await loadDynamicData(updated, daysRange);
+      notify("Signed in and synchronized with Supabase.");
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Sign-in failed");
+      notify(err instanceof Error ? err.message : "Authentication failed");
     }
+  };
+
+  const signOutAccount = async () => {
+    await supabaseSignOut();
+    const cleared: ExtensionSettings = {
+      ...settings,
+      userId: null,
+      authToken: null,
+      userEmail: null,
+      displayName: null,
+      custom_keywords: [],
+      protected_websites: [],
+      globalBlocklist: [],
+    };
+    setWatchlist([]);
+    setHistory([]);
+    setOverview(null);
+    setSettings(cleared);
+    await saveExtensionSettings(cleared);
+    notify("Signed out.");
   };
 
   const isDark = settings.theme !== "light";
@@ -552,49 +689,67 @@ export const Options: React.FC = () => {
                 {!settings.authToken ? (
                   <form
                     onSubmit={signInAccount}
-                    className="grid gap-2 border-t border-[#303451]/60 pt-4 sm:grid-cols-3"
+                    className="space-y-3 border-t border-[#303451]/60 pt-4"
                   >
-                    <input
-                      type="email"
-                      required
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="Account email"
-                      className={inputCls}
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Password"
-                      className={inputCls}
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white"
-                    >
-                      Sign In & Sync
-                    </button>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-semibold">
+                        {authMode === "login" ? "Sign In with Supabase" : "Create Supabase Account"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}
+                        className="text-xs font-semibold text-[#A855F7] hover:underline"
+                      >
+                        {authMode === "login" ? "Need an account? Register" : "Already have an account? Sign In"}
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {authMode === "register" && (
+                        <input
+                          type="text"
+                          required
+                          value={registerName}
+                          onChange={(e) => setRegisterName(e.target.value)}
+                          placeholder="Display name"
+                          className={inputCls}
+                        />
+                      )}
+                      <input
+                        type="email"
+                        required
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="Account email"
+                        className={inputCls}
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Password"
+                        className={inputCls}
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white"
+                      >
+                        {authMode === "login" ? "Sign In & Sync" : "Register & Sync"}
+                      </button>
+                    </div>
                   </form>
                 ) : (
                   <div className="flex items-center justify-between border-t border-[#303451]/60 pt-4 text-sm">
                     <span>
-                      Signed in as <strong>{settings.userEmail}</strong>
+                      Signed in as <strong>{settings.displayName ?? settings.userEmail}</strong> ({settings.userEmail})
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        void persist({
-                          ...settings,
-                          authToken: null,
-                          userEmail: null,
-                          displayName: null,
-                        })
-                      }
-                      className="rounded-xl border border-[#303451] px-3 py-1.5 text-slate-300"
+                      onClick={() => void signOutAccount()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#303451] px-3 py-1.5 text-slate-300 hover:border-[#EF4444] hover:text-[#EF4444]"
                     >
-                      Sign Out
+                      <LogOut className="h-3.5 w-3.5" /> Sign Out
                     </button>
                   </div>
                 )}
@@ -810,6 +965,49 @@ export const Options: React.FC = () => {
                     ))}
                   </div>
                 </div>
+
+                {settings.userId && isSupabaseConfigured() && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!settings.userId || !spoilerKeyword.trim() || !spoilerMovie.trim()) return;
+                      await addSpoilerInSupabase(settings.userId, spoilerKeyword, spoilerMovie);
+                      setSpoilerKeyword("");
+                      setSpoilerMovie("");
+                      await loadDynamicData(settings, daysRange);
+                      notify("Spoiler added to Supabase & broadcast via Realtime!");
+                    }}
+                    className="space-y-3 border-t border-[#303451]/60 pt-4"
+                  >
+                    <div className="text-base font-semibold">
+                      Add Spoiler with Keyword &amp; Movie (Realtime Cross-User Shield)
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                      <input
+                        type="text"
+                        required
+                        value={spoilerKeyword}
+                        onChange={(e) => setSpoilerKeyword(e.target.value)}
+                        placeholder="Spoiler keyword (e.g. Kattappa)"
+                        className={inputCls}
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={spoilerMovie}
+                        onChange={(e) => setSpoilerMovie(e.target.value)}
+                        placeholder="Movie / Series (e.g. Baahubali)"
+                        className={inputCls}
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white"
+                      >
+                        Add Spoiler
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             )}
 
@@ -963,12 +1161,17 @@ export const Options: React.FC = () => {
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        const rows = await searchCatalogApi(
-                          settings.apiBaseUrl,
-                          settings.authToken!,
-                          catalogQ
-                        );
-                        setCatalogResults(rows);
+                        try {
+                          const rows = await searchCatalogApi(
+                            settings.apiBaseUrl,
+                            settings.authToken!,
+                            catalogQ
+                          );
+                          setCatalogResults(rows);
+                        } catch {
+                          const supaRows = await searchCatalogInSupabase(catalogQ);
+                          setCatalogResults(supaRows);
+                        }
                       }}
                       className="flex gap-2"
                     >
@@ -1006,12 +1209,16 @@ export const Options: React.FC = () => {
                             <button
                               type="button"
                               onClick={async () => {
-                                await addWatchlistApi(
-                                  settings.apiBaseUrl,
-                                  settings.authToken!,
-                                  item.id,
-                                  item.media_type
-                                );
+                                if (settings.userId && isSupabaseConfigured()) {
+                                  await addWatchlistToSupabase(settings.userId, item.id);
+                                } else {
+                                  await addWatchlistApi(
+                                    settings.apiBaseUrl,
+                                    settings.authToken!,
+                                    item.id,
+                                    item.media_type
+                                  );
+                                }
                                 await loadDynamicData(settings, daysRange);
                               }}
                               className="rounded-lg bg-[#7C3AED] px-3 py-1 text-xs font-semibold text-white"
@@ -1041,17 +1248,22 @@ export const Options: React.FC = () => {
                             <button
                               type="button"
                               onClick={async () => {
-                                await updateProgressApi(
-                                  settings.apiBaseUrl,
-                                  settings.authToken!,
-                                  entry.content_id,
-                                  {
-                                    current_season: entry.current_season + 1,
-                                    current_episode: 0,
-                                    is_completed: false,
-                                    status: "watching",
-                                  }
-                                );
+                                const payload = {
+                                  current_season: entry.current_season + 1,
+                                  current_episode: 0,
+                                  is_completed: false,
+                                  status: "watching",
+                                };
+                                if (settings.userId && isSupabaseConfigured()) {
+                                  await updateProgressInSupabase(settings.userId, entry.content_id, payload);
+                                } else {
+                                  await updateProgressApi(
+                                    settings.apiBaseUrl,
+                                    settings.authToken!,
+                                    entry.content_id,
+                                    payload
+                                  );
+                                }
                                 await loadDynamicData(settings, daysRange);
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-[#303451] px-2.5 py-1"
@@ -1061,17 +1273,22 @@ export const Options: React.FC = () => {
                             <button
                               type="button"
                               onClick={async () => {
-                                await updateProgressApi(
-                                  settings.apiBaseUrl,
-                                  settings.authToken!,
-                                  entry.content_id,
-                                  {
-                                    current_season: entry.current_season,
-                                    current_episode: Math.max(0, entry.current_episode - 1),
-                                    is_completed: false,
-                                    status: "watching",
-                                  }
-                                );
+                                const payload = {
+                                  current_season: entry.current_season,
+                                  current_episode: Math.max(0, entry.current_episode - 1),
+                                  is_completed: false,
+                                  status: "watching",
+                                };
+                                if (settings.userId && isSupabaseConfigured()) {
+                                  await updateProgressInSupabase(settings.userId, entry.content_id, payload);
+                                } else {
+                                  await updateProgressApi(
+                                    settings.apiBaseUrl,
+                                    settings.authToken!,
+                                    entry.content_id,
+                                    payload
+                                  );
+                                }
                                 await loadDynamicData(settings, daysRange);
                               }}
                               className="rounded-lg border border-[#303451] p-1"
@@ -1081,17 +1298,22 @@ export const Options: React.FC = () => {
                             <button
                               type="button"
                               onClick={async () => {
-                                await updateProgressApi(
-                                  settings.apiBaseUrl,
-                                  settings.authToken!,
-                                  entry.content_id,
-                                  {
-                                    current_season: entry.current_season,
-                                    current_episode: entry.current_episode + 1,
-                                    is_completed: false,
-                                    status: "watching",
-                                  }
-                                );
+                                const payload = {
+                                  current_season: entry.current_season,
+                                  current_episode: entry.current_episode + 1,
+                                  is_completed: false,
+                                  status: "watching",
+                                };
+                                if (settings.userId && isSupabaseConfigured()) {
+                                  await updateProgressInSupabase(settings.userId, entry.content_id, payload);
+                                } else {
+                                  await updateProgressApi(
+                                    settings.apiBaseUrl,
+                                    settings.authToken!,
+                                    entry.content_id,
+                                    payload
+                                  );
+                                }
                                 await loadDynamicData(settings, daysRange);
                               }}
                               className="rounded-lg border border-[#303451] p-1"
@@ -1101,11 +1323,15 @@ export const Options: React.FC = () => {
                             <button
                               type="button"
                               onClick={async () => {
-                                await removeWatchlistApi(
-                                  settings.apiBaseUrl,
-                                  settings.authToken!,
-                                  entry.id
-                                );
+                                if (settings.userId && isSupabaseConfigured()) {
+                                  await removeWatchlistFromSupabase(settings.userId, entry.id);
+                                } else {
+                                  await removeWatchlistApi(
+                                    settings.apiBaseUrl,
+                                    settings.authToken!,
+                                    entry.id
+                                  );
+                                }
                                 await loadDynamicData(settings, daysRange);
                               }}
                               className="text-slate-400 hover:text-[#EF4444]"
@@ -1267,7 +1493,85 @@ export const Options: React.FC = () => {
             )}
 
             {activeTab === "privacy" && (
-              <div className="space-y-4">
+              <div className="space-y-6">
+                <div className="space-y-4 border-b border-[#303451]/60 pb-5">
+                  <h2 className="text-xl font-bold">User Profile</h2>
+                  {!settings.userId && !settings.authToken ? (
+                    <p className="text-sm text-slate-400">
+                      Sign in under AI Detection or Popup to view and update your Supabase profile.
+                    </p>
+                  ) : (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (settings.userId && isSupabaseConfigured()) {
+                          await updateUserProfileInSupabase(settings.userId, {
+                            display_name: profileDisplayName,
+                            preferred_language: profileLang,
+                            bio: profileBio,
+                          });
+                        }
+                        const updated = {
+                          ...settings,
+                          displayName: profileDisplayName || settings.displayName,
+                          preferredLanguage: profileLang,
+                          bio: profileBio,
+                        };
+                        setSettings(updated);
+                        await saveExtensionSettings(updated);
+                        notify("User profile updated in Supabase.");
+                      }}
+                      className="grid gap-3 sm:grid-cols-2"
+                    >
+                      <label className="text-sm">
+                        <span className="mb-1 block text-slate-400">Display Name</span>
+                        <input
+                          type="text"
+                          value={profileDisplayName}
+                          onChange={(e) => setProfileDisplayName(e.target.value)}
+                          className={`${inputCls} w-full`}
+                        />
+                      </label>
+                      <label className="text-sm">
+                        <span className="mb-1 block text-slate-400">Email</span>
+                        <input
+                          type="text"
+                          disabled
+                          value={settings.userEmail ?? ""}
+                          className={`${inputCls} w-full opacity-70`}
+                        />
+                      </label>
+                      <label className="text-sm">
+                        <span className="mb-1 block text-slate-400">Preferred Language</span>
+                        <input
+                          type="text"
+                          value={profileLang}
+                          onChange={(e) => setProfileLang(e.target.value)}
+                          className={`${inputCls} w-full`}
+                        />
+                      </label>
+                      <label className="text-sm sm:col-span-2">
+                        <span className="mb-1 block text-slate-400">Bio</span>
+                        <input
+                          type="text"
+                          value={profileBio}
+                          onChange={(e) => setProfileBio(e.target.value)}
+                          placeholder="Favorite genres or shows..."
+                          className={`${inputCls} w-full`}
+                        />
+                      </label>
+                      <div className="sm:col-span-2">
+                        <button
+                          type="submit"
+                          className="rounded-xl bg-[#7C3AED] px-4 py-2 text-sm font-semibold text-white"
+                        >
+                          Save Profile
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
                 <h2 className="text-xl font-bold">Privacy & Data Controls</h2>
                 <label className="flex items-center justify-between rounded-xl border border-[#303451]/70 px-4 py-3 text-sm">
                   <span>Allow aggregated analytics statistics</span>

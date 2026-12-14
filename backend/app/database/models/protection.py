@@ -37,3 +37,18 @@ class ProtectedWebsite(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     domain: Mapped[str] = mapped_column(String(255), nullable=False)
     mode: Mapped[str] = mapped_column(String(24), default="protect", nullable=False)
+
+
+class GlobalBlocklist(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Super-Admin managed global spoiler terms/domains pushed to all clients in real time."""
+
+    __tablename__ = "global_blocklist"
+
+    term: Mapped[str] = mapped_column(String(200), unique=True, index=True, nullable=False)
+    keyword: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    block_type: Mapped[str] = mapped_column(String(24), default="keyword", nullable=False)
+    category: Mapped[str] = mapped_column(String(48), default="plot_twist", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

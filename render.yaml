@@ -37,3 +37,7 @@ services:
         value: "true"
       - key: DATASET_AUTO_CAPTURE_ENABLED
         value: "true"
+      - key: SUPABASE_URL
+        value: https://mhmpyklbvheallsgagis.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_R3R8pU2l4-_Topy8uYnA7Q_UC6gd83y

@@ -1,3 +1,5 @@
+import { syncRulesFromBackend } from "../services/sync.service";
+import { isSupabaseConfigured, subscribeToUserRealtime } from "../services/supabase.service";
 import { loadExtensionSettings, saveExtensionSettings } from "../storage/settings-storage";
 import type { ExtensionMessage } from "../types";
 import { registerAlarms } from "./alarm-manager";
@@ -5,6 +7,25 @@ import { handleExtensionMessage } from "./message-handler";
 import { updateBadge } from "./tab-manager";
 
 const CONTEXT_MENU_ID = "anti-spoilix-add-keyword";
+let unsubscribeRealtime: (() => void) | null = null;
+let subscribedUserId: string | null = null;
+
+async function ensureBackgroundRealtime(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const s = await loadExtensionSettings();
+  if (!s.userId) {
+    unsubscribeRealtime?.();
+    unsubscribeRealtime = null;
+    subscribedUserId = null;
+    return;
+  }
+  if (subscribedUserId === s.userId && unsubscribeRealtime) return;
+  unsubscribeRealtime?.();
+  subscribedUserId = s.userId;
+  unsubscribeRealtime = subscribeToUserRealtime(s.userId, () => {
+    void syncRulesFromBackend();
+  });
+}
 
 function setupContextMenu(): void {
   if (typeof chrome === "undefined" || !chrome.contextMenus) return;
@@ -22,12 +43,16 @@ if (typeof chrome !== "undefined") {
     setupContextMenu();
     registerAlarms();
     void loadExtensionSettings().then((s) => updateBadge(s.enabled, !s.authToken));
+    void ensureBackgroundRealtime();
   });
 
   chrome.runtime.onStartup.addListener(() => {
     registerAlarms();
     void loadExtensionSettings().then((s) => updateBadge(s.enabled, !s.authToken));
+    void ensureBackgroundRealtime();
   });
+
+  void ensureBackgroundRealtime();
 
   chrome.contextMenus?.onClicked.addListener((info) => {
     if (info.menuItemId === CONTEXT_MENU_ID && info.selectionText) {
@@ -46,7 +71,12 @@ if (typeof chrome !== "undefined") {
 
   chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
     handleExtensionMessage(message)
-      .then((res) => sendResponse(res))
+      .then((res) => {
+        if (message.type === "SYNC_SETTINGS") {
+          void ensureBackgroundRealtime();
+        }
+        sendResponse(res);
+      })
       .catch((err) =>
         sendResponse({ error: err instanceof Error ? err.message : "Unhandled error" })
       );

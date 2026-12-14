@@ -74,3 +74,22 @@ class SpoilerDatasetSample(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class Spoiler(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """User-scoped detected/saved spoiler records synchronized with Supabase Realtime."""
+
+    __tablename__ = "spoilers"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    keyword: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    movie: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    content_snippet: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    text_fingerprint: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    category: Mapped[str] = mapped_column(String(48), default="plot_twist", nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), default="potential_spoiler", nullable=False)
+    source_domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

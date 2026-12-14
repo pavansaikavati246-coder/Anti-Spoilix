@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.database.models.analytics import AggregatedStatistic, AnalyticsEvent
 from app.database.models.catalog import ContentCatalog
-from app.database.models.detection import DetectionEvent, DetectionHistory
+from app.database.models.detection import DetectionEvent, DetectionHistory, Spoiler
 from app.dataset.dataset_service import (
     enrich_captured_samples_with_gemini,
     save_live_captured_samples,
@@ -129,6 +129,20 @@ async def analyze_batch(
             db.add(ev)
             await db.flush()
             event_id_str = str(ev.id)
+
+            if is_spoiler:
+                db.add(
+                    Spoiler(
+                        user_id=user_id,
+                        title=matched_title or item.get("context_title"),
+                        content_snippet=item["text"][:500],
+                        text_fingerprint=item["fingerprint"],
+                        category=ml_pred["category"],
+                        severity=ml_pred["severity"],
+                        source_domain=payload.domain.lower()[:255],
+                        is_blocked=action in ("blur", "hide"),
+                    )
+                )
 
         decisions.append(
             DetectionDecisionSchema(
