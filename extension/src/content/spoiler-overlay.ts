@@ -57,7 +57,12 @@ export function applySpoilerProtection(
     "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:2147483640;pointer-events:auto;padding:8px;";
 
   const shadow = host.attachShadow({ mode: "open" });
-  const isMajor = decision.severity === "major_spoiler";
+  const fourTier = decision.four_tier_severity;
+  const isMajor =
+    decision.severity === "major_spoiler" ||
+    fourTier === "heavy_spoiler" ||
+    fourTier === "critical_spoiler" ||
+    decision.protection_mode === "complete_movie_protection";
 
   const wrapper = document.createElement("div");
   if (isMajor) {
@@ -103,8 +108,64 @@ export function applySpoilerProtection(
   const emblem = document.createElement("div");
   emblem.innerHTML = isMajor ? SHIELD_PLAY_SVG : EYE_OFF_SVG;
 
+  const badgeRow = document.createElement("div");
+  badgeRow.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;justify-content:center;";
+
+  const makeBadge = (text: string, bg: string, color: string, border: string) => {
+    const pill = document.createElement("span");
+    pill.textContent = text;
+    pill.style.cssText = `font-size:10px;font-weight:800;letter-spacing:0.04em;padding:2px 8px;border-radius:999px;background:${bg};color:${color};border:1px solid ${border};`;
+    return pill;
+  };
+
+  const src = decision.policy_source;
+  if (src === "mandatory_global") {
+    badgeRow.appendChild(makeBadge("MANDATORY GLOBAL", "rgba(225,29,72,0.2)", "#FDA4AF", "rgba(225,29,72,0.5)"));
+  } else if (src === "global" || src === "global_blocklist") {
+    badgeRow.appendChild(makeBadge("GLOBAL BLOCK", "rgba(245,158,11,0.2)", "#FCD34D", "rgba(245,158,11,0.45)"));
+  } else if (src === "personal") {
+    badgeRow.appendChild(makeBadge("PERSONAL BLOCK", "rgba(139,92,246,0.22)", "#DDD6FE", "rgba(139,92,246,0.5)"));
+  } else {
+    badgeRow.appendChild(makeBadge("AI / NLP GUARD", "rgba(6,182,212,0.18)", "#67E8F9", "rgba(6,182,212,0.45)"));
+  }
+
+  const modeBadgeText =
+    decision.protection_mode === "complete_movie_protection" ? "COMPLETE PROTECTION" : "SPOILER-ONLY";
+  badgeRow.appendChild(
+    makeBadge(
+      modeBadgeText,
+      isMajor ? "rgba(124,58,237,0.25)" : "rgba(124,58,237,0.1)",
+      isMajor ? "#E9D5FF" : "#5B21B6",
+      "rgba(168,85,247,0.4)"
+    )
+  );
+
+  const sevLabel =
+    fourTier === "critical_spoiler"
+      ? "CRITICAL"
+      : fourTier === "heavy_spoiler"
+      ? "HEAVY"
+      : fourTier === "mild_spoiler"
+      ? "MILD"
+      : isMajor
+      ? "MAJOR"
+      : "POTENTIAL";
+  badgeRow.appendChild(
+    makeBadge(
+      `${sevLabel} SPOILER`,
+      isMajor ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.06)",
+      isMajor ? "#E2E8F0" : "#334155",
+      "rgba(148,163,184,0.35)"
+    )
+  );
+
   const titleEl = document.createElement("div");
-  titleEl.textContent = isMajor ? "Spoiler Content Hidden!" : "Potential Spoiler Detected!";
+  titleEl.textContent =
+    decision.protection_mode === "complete_movie_protection" && decision.matched_title
+      ? `${decision.matched_title} Protected!`
+      : isMajor
+      ? "Spoiler Content Hidden!"
+      : "Potential Spoiler Detected!";
   titleEl.style.cssText = `font-weight:800;font-size:15px;letter-spacing:-0.01em;color:${
     isMajor ? "#FFFFFF" : "#0F172A"
   };`;
@@ -113,14 +174,18 @@ export function applySpoilerProtection(
   const titleHint = decision.matched_title ? `${decision.matched_title} • ` : "";
   const categoryLabel = decision.category.replace(/_/g, " ");
   const modeLabel = decision.mode === "local_fallback" ? "Local Fallback" : "Context AI";
-  // Untrusted text values assigned strictly via textContent (XSS-safe)
-  subtitleEl.textContent = isMajor
-    ? `This content may reveal a major plot detail (${titleHint}${categoryLabel}, ${Math.round(
-        decision.confidence * 100
-      )}% • ${modeLabel}). Do you want to view it?`
-    : `This content may contain a storyline spoiler (${titleHint}${categoryLabel}, ${Math.round(
-        decision.confidence * 100
-      )}% • ${modeLabel}).`;
+  subtitleEl.textContent =
+    decision.protection_mode === "complete_movie_protection"
+      ? `Complete Movie Protection blocked related post/media (${titleHint}${Math.round(
+          decision.confidence * 100
+        )}% • ${modeLabel}).`
+      : isMajor
+      ? `This content may reveal a major plot detail (${titleHint}${categoryLabel}, ${Math.round(
+          decision.confidence * 100
+        )}% • ${modeLabel}). Do you want to view it?`
+      : `This content may contain a storyline spoiler (${titleHint}${categoryLabel}, ${Math.round(
+          decision.confidence * 100
+        )}% • ${modeLabel}).`;
   subtitleEl.style.cssText = `font-size:13px;line-height:1.45;color:${
     isMajor ? "#CBD5E1" : "#475569"
   };`;
@@ -202,6 +267,7 @@ export function applySpoilerProtection(
   secondaryRow.appendChild(reportBtn);
 
   wrapper.appendChild(emblem);
+  wrapper.appendChild(badgeRow);
   wrapper.appendChild(titleEl);
   wrapper.appendChild(subtitleEl);
   wrapper.appendChild(btnStack);
@@ -210,4 +276,57 @@ export function applySpoilerProtection(
 
   element.appendChild(host);
   element.appendChild(rehideBtn);
+}
+
+export function applyWebsiteBlockOverlay(
+  domain: string,
+  mandatoryLocked: boolean
+): void {
+  if (document.getElementById("anti-spoilix-site-block-host")) return;
+  const host = document.createElement("div");
+  host.id = "anti-spoilix-site-block-host";
+  host.className = "anti-spoilix-overlay-host";
+  host.style.cssText =
+    "position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;background:rgba(7,10,24,0.96);backdrop-filter:blur(18px);padding:24px;";
+
+  const shadow = host.attachShadow({ mode: "open" });
+  const card = document.createElement("div");
+  card.style.cssText =
+    "max-width:440px;width:100%;background:#10152B;border:1px solid rgba(168,85,247,0.45);border-radius:18px;padding:26px;color:#fff;font-family:Inter,system-ui,sans-serif;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,0.65);display:flex;flex-direction:column;align-items:center;gap:12px;";
+
+  const icon = document.createElement("div");
+  icon.innerHTML = SHIELD_PLAY_SVG;
+
+  const badge = document.createElement("span");
+  badge.textContent = mandatoryLocked ? "MANDATORY GLOBAL WEBSITE BLOCK" : "WEBSITE PROTECTION ACTIVE";
+  badge.style.cssText =
+    "font-size:11px;font-weight:800;letter-spacing:0.06em;padding:3px 10px;border-radius:999px;background:rgba(225,29,72,0.22);color:#FDA4AF;border:1px solid rgba(225,29,72,0.45);";
+
+  const heading = document.createElement("h2");
+  heading.textContent = `Blocked: ${domain}`;
+  heading.style.cssText = "margin:0;font-size:20px;font-weight:800;";
+
+  const desc = document.createElement("p");
+  desc.textContent = mandatoryLocked
+    ? "Anti-Spoilix website-level protection is enforced globally on this domain to prevent spoiler exposure."
+    : "Anti-Spoilix website-level blocking is active for this configured domain under your policy settings.";
+  desc.style.cssText = "margin:0;font-size:14px;line-height:1.5;color:#CBD5E1;";
+
+  card.appendChild(icon);
+  card.appendChild(badge);
+  card.appendChild(heading);
+  card.appendChild(desc);
+
+  if (!mandatoryLocked) {
+    const proceedBtn = document.createElement("button");
+    proceedBtn.type = "button";
+    proceedBtn.textContent = "Reveal Site For This Tab";
+    proceedBtn.style.cssText =
+      "width:100%;margin-top:6px;cursor:pointer;border:1px solid #334155;background:#1E293B;color:#E2E8F0;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;";
+    proceedBtn.addEventListener("click", () => host.remove());
+    card.appendChild(proceedBtn);
+  }
+
+  shadow.appendChild(card);
+  document.documentElement.appendChild(host);
 }

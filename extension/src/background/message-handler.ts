@@ -5,10 +5,19 @@ import {
   pushRemoteProtectionRules,
 } from "../services/api.service";
 import { analyzeBatchWithFallback } from "../services/detection.service";
+import { resolveTwoWayPolicy } from "../services/policy-resolver";
 import { extractSyncPayload, toggleSiteAllowlist } from "../services/protection.service";
 import { syncRulesFromBackend } from "../services/sync.service";
-import { syncSettingsToSupabase } from "../services/supabase.service";
+import {
+  submitFeedbackToSupabase,
+  syncSettingsToSupabase,
+} from "../services/supabase.service";
 import { markFingerprintSafe } from "../storage/cache-storage";
+import {
+  loadProtectionHistory,
+  loadSyncState,
+  loadTwoWayPolicyBundle,
+} from "../storage/policy-storage";
 import {
   loadExtensionSettings,
   loadProtectionStats,
@@ -34,9 +43,32 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
       }));
     }
 
+    case "CHECK_WEBSITE_POLICY": {
+      const domain = String((message.payload as { domain?: string })?.domain ?? "");
+      const bundle = await loadTwoWayPolicyBundle();
+      const policy = resolveTwoWayPolicy(
+        "",
+        domain,
+        { severity: "non_spoiler", confidence: 0 },
+        bundle
+      );
+      return {
+        websiteBlocked: policy.website_blocked,
+        mandatoryLocked: policy.mandatory_locked,
+        platform: policy.platform,
+        globalPlatformEnabled: policy.global_platform_enabled,
+        personalPlatformEnabled: policy.personal_platform_enabled,
+      };
+    }
+
     case "GET_STATUS": {
       const settings = await loadExtensionSettings();
-      const health = await probeBackendModelHealth(settings.apiBaseUrl);
+      const [health, policyBundle, syncState, history] = await Promise.all([
+        probeBackendModelHealth(settings.apiBaseUrl),
+        loadTwoWayPolicyBundle(),
+        loadSyncState(),
+        loadProtectionHistory(),
+      ]);
       const nextStatus = !settings.enabled
         ? "paused"
         : settings.authToken && health.reachable && health.model_loaded
@@ -53,6 +85,9 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
       return {
         settings,
         stats,
+        policyBundle,
+        syncState,
+        history,
         backendReachable: health.reachable,
         currentDomain: domain,
         isCurrentSiteProtected: settings.enabled && siteRule?.mode !== "allowlist",
@@ -136,9 +171,24 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
         detection_event_id?: string;
         fingerprint: string;
         domain: string;
+        movie_title?: string;
       };
       await markFingerprintSafe(p.fingerprint);
       const settings = await loadExtensionSettings();
+      if (settings.userId) {
+        try {
+          await submitFeedbackToSupabase(settings.userId, {
+            fingerprint: p.fingerprint,
+            domain: p.domain,
+            feedback_type: "false_positive",
+            movie_title: p.movie_title,
+            actual_expectation: "safe_discussion",
+            notes: "Marked safe by user from webpage overlay",
+          });
+        } catch {
+          // Local safe override still active
+        }
+      }
       if (settings.authToken) {
         try {
           await postFeedback(settings.apiBaseUrl, settings.authToken, {
@@ -157,14 +207,42 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
 
     case "SUBMIT_FEEDBACK": {
       const settings = await loadExtensionSettings();
-      if (!settings.authToken) {
+      const fpPayload = message.payload as FeedbackSubmission & {
+        movie_title?: string;
+        predicted_severity?: string;
+        actual_expectation?: string;
+      };
+      let savedInSupabase = false;
+      if (settings.userId) {
+        try {
+          await submitFeedbackToSupabase(settings.userId, {
+            fingerprint: fpPayload.fingerprint,
+            domain: fpPayload.domain,
+            feedback_type: fpPayload.feedback_type,
+            movie_title: fpPayload.movie_title,
+            predicted_severity: fpPayload.predicted_severity,
+            actual_expectation: fpPayload.actual_expectation,
+            notes: fpPayload.notes,
+          });
+          savedInSupabase = true;
+        } catch {
+          // Ignore error if backend handles it
+        }
+      }
+      if (!settings.authToken && !savedInSupabase) {
         return { queued: false, reason: "not_authenticated" };
       }
-      await postFeedback(
-        settings.apiBaseUrl,
-        settings.authToken,
-        message.payload as FeedbackSubmission
-      );
+      if (settings.authToken) {
+        try {
+          await postFeedback(
+            settings.apiBaseUrl,
+            settings.authToken,
+            fpPayload
+          );
+        } catch {
+          if (!savedInSupabase) throw new Error("Failed to submit feedback.");
+        }
+      }
       return { submitted: true };
     }
 

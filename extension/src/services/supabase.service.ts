@@ -1,7 +1,16 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from "@supabase/supabase-js";
 import type {
   CustomKeywordRule,
+  GlobalMovieRecord,
+  GlobalPlatformSetting,
+  GlobalProtectionSettings,
+  GlobalWebsiteSetting,
+  MovieProtectionMode,
   SensitivityLevel,
+  TwoWayPolicyBundle,
+  UserMovieRecord,
+  UserPlatformPreference,
+  UserWebsitePreference,
   WatchlistEntry,
   WebsiteRule,
 } from "@anti-spoilix/shared";
@@ -186,10 +195,57 @@ export async function getActiveSupabaseAuth(): Promise<{
 export interface SupabaseSyncBundle {
   settingsPatch: Partial<ExtensionSettings>;
   watchlist: WatchlistEntry[];
+  twoWayPatch: Partial<TwoWayPolicyBundle>;
   cloudStats: {
     spoilers_detected: number;
     spoilers_blocked: number;
     pages_protected: number;
+  };
+}
+
+export async function fetchGlobalProtectionFromSupabase(): Promise<
+  Pick<TwoWayPolicyBundle, "globalSettings" | "globalMovies" | "globalPlatforms" | "globalWebsites"> | null
+> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const [gsRes, gmRes, gpRes, gwRes] = await Promise.all([
+    client.from("global_protection_settings").select("*").eq("id", "default").maybeSingle(),
+    client
+      .from("global_movie_blacklist")
+      .select("*")
+      .eq("is_active", true)
+      .eq("is_archived", false)
+      .order("updated_at", { ascending: false }),
+    client.from("global_platform_settings").select("*").order("display_name"),
+    client
+      .from("global_website_settings")
+      .select("*")
+      .eq("is_active", true)
+      .eq("is_archived", false)
+      .order("domain"),
+  ]);
+
+  if (gsRes.error && gmRes.error) return null;
+
+  return {
+    globalSettings: (gsRes.data ?? {
+      id: "default",
+      global_spoiler_detection: true,
+      default_protection_mode: "spoiler_only",
+      default_severity_level: "medium",
+      default_blur_intensity_px: 14,
+      default_warning_enabled: true,
+      supported_categories: [],
+      mandatory_enforce_global_movies: true,
+      mandatory_enforce_complete_mode: false,
+      mandatory_block_configured_sites: false,
+      global_version: 1,
+      last_published_at: new Date().toISOString(),
+    }) as GlobalProtectionSettings,
+    globalMovies: (gmRes.data ?? []) as GlobalMovieRecord[],
+    globalPlatforms: (gpRes.data ?? []) as GlobalPlatformSetting[],
+    globalWebsites: (gwRes.data ?? []) as GlobalWebsiteSetting[],
   };
 }
 
@@ -209,6 +265,9 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
     wlRes,
     progRes,
     aggRes,
+    globalBundle,
+    userMoviesRes,
+    userPlatRes,
   ] = await Promise.all([
     client.from("users").select("email,display_name,role").eq("id", userId).maybeSingle(),
     client.from("user_profiles").select("preferred_language,bio").eq("user_id", userId).maybeSingle(),
@@ -220,12 +279,16 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
     client
       .from("protection_rules")
       .select(
-        "enabled,sensitivity,auto_blur,blur_intensity_px,protect_untracked_spoilers,strict_rewatch_mode,use_local_fallback"
+        "enabled,sensitivity,auto_blur,blur_intensity_px,protect_untracked_spoilers,strict_rewatch_mode,use_local_fallback,default_movie_mode,warning_enabled"
       )
       .eq("user_id", userId)
       .maybeSingle(),
     client.from("custom_keywords").select("keyword,is_regex").eq("user_id", userId).order("created_at"),
-    client.from("protected_websites").select("domain,mode").eq("user_id", userId).order("created_at"),
+    client
+      .from("protected_websites")
+      .select("id,user_id,domain,mode,website_level_block")
+      .eq("user_id", userId)
+      .order("created_at"),
     client.from("global_blocklist").select("keyword,term").eq("is_active", true),
     client
       .from("spoilers")
@@ -244,6 +307,16 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
     client
       .from("aggregated_statistics")
       .select("spoilers_detected,spoilers_blocked,pages_protected")
+      .eq("user_id", userId),
+    fetchGlobalProtectionFromSupabase(),
+    client
+      .from("user_movie_blacklist")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    client
+      .from("user_platform_preferences")
+      .select("*")
       .eq("user_id", userId),
   ]);
 
@@ -336,7 +409,39 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
     { spoilers_detected: 0, spoilers_blocked: 0, pages_protected: 0 }
   );
 
-  return { settingsPatch, watchlist, cloudStats };
+  const twoWayPatch: Partial<TwoWayPolicyBundle> = {
+    ...(globalBundle ?? {}),
+    personalMovies: (userMoviesRes.data ?? []) as UserMovieRecord[],
+    personalPlatformPrefs: (userPlatRes.data ?? []) as UserPlatformPreference[],
+    personalWebsitePrefs: (sitesRes.data ?? []).map((s: any) => ({
+      id: s.id ? String(s.id) : undefined,
+      user_id: s.user_id ? String(s.user_id) : userId,
+      domain: String(s.domain),
+      mode: (s.mode ?? "protect") as UserWebsitePreference["mode"],
+      website_level_block: Boolean(s.website_level_block),
+    })),
+    personalProtectionEnabled: Boolean(rules?.enabled ?? true),
+    personalSensitivity: (rules?.sensitivity ?? "medium") as SensitivityLevel,
+    personalDefaultMode: (rules?.default_movie_mode ?? "spoiler_only") as MovieProtectionMode,
+    personalWarningEnabled: Boolean(rules?.warning_enabled ?? true),
+    personalBlurPx: Number(rules?.blur_intensity_px ?? prefs?.blur_intensity_px ?? 12),
+  };
+
+  if (globalBundle?.globalSettings?.global_version) {
+    void client.from("extension_sync_status").upsert(
+      {
+        user_id: userId,
+        synced_version: Number(globalBundle.globalSettings.global_version),
+        extension_version: "2.1.0",
+        client_platform: "chrome_mv3",
+        status: "synced",
+        last_synced_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    );
+  }
+
+  return { settingsPatch, watchlist, twoWayPatch, cloudStats };
 }
 
 export async function searchCatalogInSupabase(query: string): Promise<
@@ -607,9 +712,175 @@ export function subscribeToUserRealtime(
       { event: "*", schema: "public", table: "spoilers" },
       onChange
     )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "global_movie_blacklist" },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "global_platform_settings" },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "global_website_settings" },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "global_protection_settings" },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "user_movie_blacklist", filter: `user_id=eq.${userId}` },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "user_platform_preferences", filter: `user_id=eq.${userId}` },
+      onChange
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "protected_websites", filter: `user_id=eq.${userId}` },
+      onChange
+    )
     .subscribe();
 
   return () => {
     void client.removeChannel(channel);
   };
+}
+
+export async function addUserMovieInSupabase(
+  userId: string,
+  payload: {
+    title: string;
+    language: string;
+    release_year?: number | null;
+    alternative_titles?: string[];
+    regional_titles?: string[];
+    character_names?: string[];
+    protection_mode: MovieProtectionMode;
+    global_movie_id?: string | null;
+  }
+): Promise<UserMovieRecord> {
+  const client = getSupabaseClient();
+  if (!client || !userId) throw new Error("Sign in required to save personal movies.");
+  const row = {
+    user_id: userId,
+    global_movie_id: payload.global_movie_id ?? null,
+    title: payload.title.trim(),
+    language: payload.language.trim() || "English",
+    release_year: payload.release_year ?? null,
+    alternative_titles: payload.alternative_titles ?? [],
+    regional_titles: payload.regional_titles ?? [],
+    character_names: payload.character_names ?? [],
+    protection_mode: payload.protection_mode,
+    is_active: true,
+  };
+  const { data, error } = await client
+    .from("user_movie_blacklist")
+    .upsert(row, { onConflict: "user_id,title" })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message || "Failed to save personal movie.");
+  return data as UserMovieRecord;
+}
+
+export async function updateUserMovieInSupabase(
+  userId: string,
+  movieId: string,
+  patch: Partial<Pick<UserMovieRecord, "is_active" | "protection_mode">>
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return;
+  const { error } = await client
+    .from("user_movie_blacklist")
+    .update(patch)
+    .eq("id", movieId)
+    .eq("user_id", userId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteUserMovieInSupabase(
+  userId: string,
+  movieId: string
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return;
+  const { error } = await client
+    .from("user_movie_blacklist")
+    .delete()
+    .eq("id", movieId)
+    .eq("user_id", userId);
+  if (error) throw new Error(error.message);
+}
+
+export async function setUserPlatformPreferenceInSupabase(
+  userId: string,
+  platformKey: string,
+  isEnabled: boolean
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) throw new Error("Sign in required.");
+  const { error } = await client
+    .from("user_platform_preferences")
+    .upsert(
+      { user_id: userId, platform_key: platformKey, is_enabled: isEnabled },
+      { onConflict: "user_id,platform_key" }
+    );
+  if (error) throw new Error(error.message);
+}
+
+export async function setUserWebsitePreferenceInSupabase(
+  userId: string,
+  domain: string,
+  mode: "protect" | "whitelist" | "block",
+  websiteLevelBlock: boolean
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) throw new Error("Sign in required.");
+  const { error } = await client
+    .from("protected_websites")
+    .upsert(
+      {
+        user_id: userId,
+        domain: domain.trim().toLowerCase(),
+        mode,
+        website_level_block: websiteLevelBlock,
+      },
+      { onConflict: "user_id,domain" }
+    );
+  if (error) throw new Error(error.message);
+}
+
+export async function submitFeedbackToSupabase(
+  userId: string,
+  payload: {
+    fingerprint: string;
+    domain: string;
+    feedback_type: string;
+    movie_title?: string;
+    predicted_severity?: string;
+    actual_expectation?: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return;
+  const { error } = await client.from("detection_feedback").insert({
+    user_id: userId,
+    text_fingerprint: payload.fingerprint || "manual_report",
+    domain: payload.domain || "web",
+    feedback_type: payload.feedback_type,
+    movie_title: payload.movie_title ?? null,
+    predicted_severity: payload.predicted_severity ?? null,
+    actual_expectation: payload.actual_expectation ?? null,
+    notes: payload.notes ?? null,
+    review_status: "pending",
+  });
+  if (error) throw new Error(error.message);
 }

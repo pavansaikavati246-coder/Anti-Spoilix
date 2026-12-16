@@ -1,15 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type { SensitivityLevel, WatchlistEntry } from "@anti-spoilix/shared";
+import type {
+  ExtensionSyncState,
+  MovieProtectionMode,
+  SensitivityLevel,
+  TwoWayPolicyBundle,
+  WatchlistEntry,
+} from "@anti-spoilix/shared";
 import {
   ArrowLeft,
   BarChart3,
   BookmarkCheck,
   Check,
+  Film,
   Info,
   ListFilter,
+  Lock,
   LogOut,
   Minus,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -31,23 +40,34 @@ import {
 } from "../services/api.service";
 import {
   addSpoilerInSupabase,
+  addUserMovieInSupabase,
   addWatchlistToSupabase,
+  deleteUserMovieInSupabase,
   fetchSupabaseSyncBundle,
   isSupabaseConfigured,
   removeWatchlistFromSupabase,
   searchCatalogInSupabase,
+  setUserPlatformPreferenceInSupabase,
   subscribeToUserRealtime,
   supabaseSignIn,
   supabaseSignOut,
   supabaseSignUp,
   updateProgressInSupabase,
+  updateUserMovieInSupabase,
 } from "../services/supabase.service";
+import {
+  DEFAULT_POLICY_BUNDLE,
+  DEFAULT_SYNC_STATE,
+  saveTwoWayPolicyBundle,
+} from "../storage/policy-storage";
 import { saveExtensionSettings } from "../storage/settings-storage";
 import type { AIStatusState, ExtensionSettings, LocalProtectionStats } from "../types";
 
 interface StatusSnapshot {
   settings: ExtensionSettings;
   stats: LocalProtectionStats;
+  policyBundle?: TwoWayPolicyBundle;
+  syncState?: ExtensionSyncState;
   backendReachable: boolean;
   currentDomain: string;
   isCurrentSiteProtected: boolean;
@@ -75,8 +95,12 @@ async function sendAction<T>(type: string, payload?: unknown): Promise<T | null>
 
 export const Popup: React.FC = () => {
   const [snapshot, setSnapshot] = useState<StatusSnapshot | null>(null);
-  const [view, setView] = useState<"dashboard" | "watchlist">("dashboard");
+  const [view, setView] = useState<"dashboard" | "movies" | "watchlist">("dashboard");
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
+  const [movieTitle, setMovieTitle] = useState("");
+  const [movieLang, setMovieLang] = useState("English");
+  const [movieMode, setMovieMode] = useState<MovieProtectionMode>("spoiler_only");
+  const [movieMsg, setMovieMsg] = useState<string | null>(null);
   const [cloudStats, setCloudStats] = useState<{
     spoilers_detected: number;
     spoilers_blocked: number;
@@ -116,6 +140,7 @@ export const Popup: React.FC = () => {
             );
           }
           await saveExtensionSettings(bundle.settingsPatch);
+          await saveTwoWayPolicyBundle(bundle.twoWayPatch);
         }
       } catch {
         // Ignore transient Supabase read errors
@@ -390,16 +415,32 @@ export const Popup: React.FC = () => {
                     : "text-slate-400"
               }`}
             >
-              {activeProtection ? "PROTECTED" : settings.enabled ? "SITE PAUSED" : "PAUSED"}
+              {activeProtection ? "PROTECTION ACTIVE" : settings.enabled ? "SITE PAUSED" : "PROTECTION DISABLED"}
             </div>
             <div className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
               {activeProtection
-                ? "✓ Your browsing is safe!"
+                ? "✓ Global + Personal policies active"
                 : `Protection paused on ${currentDomain}`}
             </div>
-            <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#303451]/70 bg-[#151A2E]/60 px-3 py-0.5 text-xs text-slate-300">
-              <span className={`h-2 w-2 rounded-full ${statusMeta[stats.aiStatus].dot}`} />
-              <span>{statusMeta[stats.aiStatus].label}</span>
+            <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#303451]/70 bg-[#151A2E]/60 px-2.5 py-0.5 text-[11px] text-slate-300">
+                <span className={`h-2 w-2 rounded-full ${statusMeta[stats.aiStatus].dot}`} />
+                <span>{statusMeta[stats.aiStatus].label}</span>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await sendAction("SYNC_SETTINGS");
+                  await refresh();
+                }}
+                title="Sync latest Global Policies"
+                className="inline-flex items-center gap-1 rounded-full border border-purple-500/40 bg-purple-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-purple-200 hover:bg-purple-500/25"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Global v{(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalSettings.global_version}
+                {" • "}
+                {(snapshot.syncState ?? DEFAULT_SYNC_STATE).syncStatus === "synced" ? "Synced" : "Cached"}
+              </button>
             </div>
           </div>
 
@@ -497,37 +538,259 @@ export const Popup: React.FC = () => {
             </div>
           </div>
 
-          {/* Bottom Action Buttons (History, Whitelist, Watchlist) */}
-          <div className="grid grid-cols-3 gap-2">
+          {/* Bottom Action Buttons (Movies, History, Whitelist, Watchlist) */}
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
-              onClick={() => openOptionsTab("history")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-semibold transition ${
+              onClick={() => setView("movies")}
+              className={`flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition ${
                 isDark
                   ? "border-[#303451] bg-[#151A2E]/90 text-slate-200 hover:border-[#7C3AED]"
                   : "border-slate-200 bg-white text-slate-700 hover:border-[#7C3AED]"
               }`}
             >
-              <BarChart3 className="h-4 w-4 text-[#A855F7]" /> History
+              <Film className="h-3.5 w-3.5 text-[#A855F7]" /> Movies
+            </button>
+            <button
+              type="button"
+              onClick={() => openOptionsTab("history")}
+              className={`flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition ${
+                isDark
+                  ? "border-[#303451] bg-[#151A2E]/90 text-slate-200 hover:border-[#7C3AED]"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-[#7C3AED]"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-[#A855F7]" /> History
             </button>
             <button
               type="button"
               onClick={() => openOptionsTab("websites")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-sm font-semibold transition ${
+              className={`flex items-center justify-center gap-1 rounded-xl border py-2.5 text-xs font-semibold transition ${
                 isDark
                   ? "border-[#303451] bg-[#151A2E]/90 text-slate-200 hover:border-[#7C3AED]"
                   : "border-slate-200 bg-white text-slate-700 hover:border-[#7C3AED]"
               }`}
             >
-              <ListFilter className="h-4 w-4 text-[#A855F7]" /> Whitelist
+              <ListFilter className="h-3.5 w-3.5 text-[#A855F7]" /> Sites
             </button>
             <button
               type="button"
               onClick={() => setView("watchlist")}
-              className="flex items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] py-2.5 text-sm font-semibold text-white shadow shadow-[#7C3AED]/30 hover:bg-[#6D28D9]"
+              className="flex items-center justify-center gap-1 rounded-xl bg-[#7C3AED] py-2.5 text-xs font-semibold text-white shadow shadow-[#7C3AED]/30 hover:bg-[#6D28D9]"
             >
-              <BookmarkCheck className="h-4 w-4" /> Watchlist
+              <BookmarkCheck className="h-3.5 w-3.5" /> Lists
             </button>
+          </div>
+        </div>
+      ) : view === "movies" ? (
+        <div className="mt-3.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setView("dashboard")}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#A855F7] hover:underline"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Shield
+            </button>
+            <button
+              type="button"
+              onClick={() => openOptionsTab("movies")}
+              className="text-xs font-semibold text-slate-300 underline hover:text-white"
+            >
+              Full Manager →
+            </button>
+          </div>
+
+          <div className="max-h-[380px] space-y-3 overflow-y-auto pr-0.5">
+            {settings.userId ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!settings.userId || !movieTitle.trim()) return;
+                  try {
+                    await addUserMovieInSupabase(settings.userId, {
+                      title: movieTitle.trim(),
+                      language: movieLang,
+                      protection_mode: movieMode,
+                    });
+                    setMovieTitle("");
+                    setMovieMsg("Personal movie protected!");
+                    setTimeout(() => setMovieMsg(null), 2500);
+                    await sendAction("SYNC_SETTINGS");
+                    await refresh();
+                  } catch (err) {
+                    setMovieMsg(err instanceof Error ? err.message : "Failed to add movie");
+                  }
+                }}
+                className="space-y-2 rounded-2xl border border-[#303451] bg-[#151A2E]/90 p-3"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-purple-300">
+                  <span>Add Personal Movie</span>
+                  <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px]">
+                    PERSONAL BLOCK
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Movie title..."
+                  value={movieTitle}
+                  onChange={(e) => setMovieTitle(e.target.value)}
+                  className="w-full rounded-lg border border-[#303451] bg-[#0B1020] px-2.5 py-1.5 text-xs text-white"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={movieLang}
+                    onChange={(e) => setMovieLang(e.target.value)}
+                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
+                  >
+                    {["English", "Telugu", "Hindi", "Tamil", "Malayalam", "Korean", "Other"].map(
+                      (l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  <select
+                    value={movieMode}
+                    onChange={(e) => setMovieMode(e.target.value as MovieProtectionMode)}
+                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
+                  >
+                    <option value="spoiler_only">SPOILER-ONLY</option>
+                    <option value="complete_movie_protection">COMPLETE PROTECTION</option>
+                  </select>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-emerald-400">{movieMsg ?? ""}</span>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[#7C3AED] px-3 py-1 text-xs font-bold text-white"
+                  >
+                    + Protect
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="rounded-xl border border-[#303451] bg-[#151A2E]/80 p-3 text-xs text-slate-300">
+                Sign in via the <strong>Lists</strong> tab to manage personal movies and platforms. Global movies still protect automatically!
+              </div>
+            )}
+
+            {/* Personal Movies */}
+            <div className="space-y-1.5 rounded-2xl border border-[#303451] bg-[#151A2E]/75 p-3">
+              <div className="text-xs font-bold text-purple-300">
+                Personal Movies ({(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).personalMovies.length})
+              </div>
+              {(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).personalMovies.map((pm) => (
+                <div
+                  key={pm.id}
+                  className="flex items-center justify-between rounded-lg bg-[#0B1020]/80 px-2.5 py-1.5 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-white">{pm.title}</div>
+                    <div className="text-[10px] text-slate-400">
+                      {pm.protection_mode === "complete_movie_protection"
+                        ? "COMPLETE PROTECTION"
+                        : "SPOILER-ONLY"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!settings.userId) return;
+                        await updateUserMovieInSupabase(settings.userId, pm.id, {
+                          is_active: !pm.is_active,
+                        });
+                        await sendAction("SYNC_SETTINGS");
+                        await refresh();
+                      }}
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        pm.is_active ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {pm.is_active ? "ON" : "OFF"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!settings.userId) return;
+                        await deleteUserMovieInSupabase(settings.userId, pm.id);
+                        await sendAction("SYNC_SETTINGS");
+                        await refresh();
+                      }}
+                      className="text-slate-400 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Active Global Movies (Read-Only) */}
+            <div className="space-y-1.5 rounded-2xl border border-amber-500/30 bg-[#151A2E]/75 p-3">
+              <div className="text-xs font-bold text-amber-300">
+                Global Movies ({(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalMovies.length}) • Read-Only
+              </div>
+              {(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalMovies.slice(0, 6).map((gm) => (
+                <div
+                  key={gm.id}
+                  className="flex items-center justify-between rounded-lg bg-[#0B1020]/80 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="truncate font-semibold text-white">{gm.title}</span>
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                    GLOBAL BLOCK
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Platform Toggles */}
+            <div className="space-y-1.5 rounded-2xl border border-[#303451] bg-[#151A2E]/75 p-3">
+              <div className="text-xs font-bold text-slate-200">Social Platforms</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalPlatforms.map((gp) => {
+                  const pref = (snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).personalPlatformPrefs.find(
+                    (p) => p.platform_key === gp.platform_key
+                  );
+                  const personalOn = pref ? pref.is_enabled : true;
+                  const lockedOff = !gp.is_globally_enabled;
+                  return (
+                    <button
+                      key={gp.platform_key}
+                      type="button"
+                      disabled={lockedOff || gp.is_mandatory || !settings.userId}
+                      onClick={async () => {
+                        if (!settings.userId) return;
+                        await setUserPlatformPreferenceInSupabase(
+                          settings.userId,
+                          gp.platform_key,
+                          !personalOn
+                        );
+                        await sendAction("SYNC_SETTINGS");
+                        await refresh();
+                      }}
+                      className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[11px] ${
+                        lockedOff
+                          ? "cursor-not-allowed border-rose-500/30 bg-rose-950/30 text-rose-300"
+                          : personalOn
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                          : "border-[#303451] bg-[#0B1020] text-slate-400"
+                      }`}
+                    >
+                      <span className="truncate">{gp.display_name}</span>
+                      {lockedOff ? (
+                        <Lock className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <span className="font-bold">{personalOn ? "ON" : "OFF"}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       ) : (

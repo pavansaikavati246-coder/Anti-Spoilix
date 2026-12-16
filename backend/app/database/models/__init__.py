@@ -4,7 +4,20 @@ from app.database.models.catalog import ContentCatalog, Episode, Season
 from app.database.models.detection import DetectionEvent, DetectionFeedback, DetectionHistory, Spoiler, SpoilerDatasetSample
 from app.database.models.identity import User, UserRole, UserSession
 from app.database.models.profiles import PrivacyConsent, UserPreference, UserProfile
-from app.database.models.protection import CustomKeyword, GlobalBlocklist, ProtectedWebsite, ProtectionRule
+from app.database.models.protection import (
+    CustomKeyword,
+    ExtensionSyncStatus,
+    GlobalBlocklist,
+    GlobalMovieBlacklist,
+    GlobalPlatformSetting,
+    GlobalProtectionSetting,
+    GlobalUpdateHistory,
+    GlobalWebsiteSetting,
+    ProtectedWebsite,
+    ProtectionRule,
+    UserMovieBlacklist,
+    UserPlatformPreference,
+)
 from app.database.models.watchlist import UserContentProgress, UserWatchlist
 
 __all__ = [
@@ -28,6 +41,14 @@ __all__ = [
     "CustomKeyword",
     "GlobalBlocklist",
     "ProtectedWebsite",
+    "GlobalMovieBlacklist",
+    "UserMovieBlacklist",
+    "GlobalPlatformSetting",
+    "UserPlatformPreference",
+    "GlobalWebsiteSetting",
+    "GlobalProtectionSetting",
+    "GlobalUpdateHistory",
+    "ExtensionSyncStatus",
     "AnalyticsEvent",
     "AggregatedStatistic",
     "ModelVersion",

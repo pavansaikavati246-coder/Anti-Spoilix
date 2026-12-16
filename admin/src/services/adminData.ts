@@ -107,6 +107,99 @@ export interface AuditLogItem {
   created_at: string;
 }
 
+export interface AdminGlobalMovie {
+  id: string;
+  title: string;
+  original_title: string | null;
+  alternative_titles: string[];
+  regional_titles: string[];
+  transliterated_titles: string[];
+  spelling_variations: string[];
+  character_names: string[];
+  movie_aliases: string[];
+  language: string;
+  release_year: number | null;
+  release_date: string | null;
+  content_type: "movie" | "series" | "anime" | "book" | "upcoming";
+  protection_mode: "spoiler_only" | "complete_movie_protection";
+  is_mandatory: boolean;
+  is_active: boolean;
+  is_archived: boolean;
+  version_number: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminGlobalPlatform {
+  id: string;
+  platform_key: string;
+  display_name: string;
+  domains: string[];
+  is_globally_enabled: boolean;
+  is_mandatory: boolean;
+  default_mode: "spoiler_only" | "complete_movie_protection";
+  integration_status: string;
+  last_error: string | null;
+  updated_at: string;
+}
+
+export interface AdminGlobalWebsite {
+  id: string;
+  domain: string;
+  display_name: string;
+  protection_scope: "movie_based" | "website_block" | "both";
+  default_blocking_enabled: boolean;
+  is_mandatory: boolean;
+  is_active: boolean;
+  is_archived: boolean;
+  updated_at: string;
+}
+
+export interface AdminGlobalConfig {
+  id: string;
+  global_spoiler_detection: boolean;
+  default_protection_mode: "spoiler_only" | "complete_movie_protection";
+  default_severity_level: "low" | "medium" | "high";
+  default_blur_intensity_px: number;
+  default_warning_enabled: boolean;
+  mandatory_enforce_global_movies: boolean;
+  mandatory_enforce_complete_mode: boolean;
+  mandatory_block_configured_sites: boolean;
+  global_version: number;
+  last_published_at: string;
+}
+
+export interface AdminUpdateHistoryItem {
+  id: string;
+  version_number: number;
+  change_type: string;
+  change_summary: string;
+  snapshot_stats: Record<string, unknown>;
+  published_at: string;
+}
+
+export interface AdminSyncTelemetryItem {
+  user_id: string;
+  synced_version: number;
+  extension_version: string;
+  status: string;
+  last_synced_at: string;
+}
+
+export interface AdminFeedbackItem {
+  id: string;
+  user_id: string;
+  domain: string;
+  feedback_type: string;
+  movie_title: string | null;
+  predicted_severity: string | null;
+  actual_expectation: string | null;
+  notes: string | null;
+  review_status: string;
+  admin_resolution_notes: string | null;
+  created_at: string;
+}
+
 export async function checkCurrentUserRole(userId: string): Promise<string> {
   if (!supabase) return "USER";
   const [userRes, rolesRes] = await Promise.all([
@@ -434,4 +527,176 @@ export async function fetchAuditLogs(): Promise<AuditLogItem[]> {
     .order("created_at", { ascending: false })
     .limit(50);
   return (data ?? []) as AuditLogItem[];
+}
+
+export async function fetchTwoWayAdminState(): Promise<{
+  movies: AdminGlobalMovie[];
+  platforms: AdminGlobalPlatform[];
+  websites: AdminGlobalWebsite[];
+  config: AdminGlobalConfig | null;
+  history: AdminUpdateHistoryItem[];
+  syncTelemetry: AdminSyncTelemetryItem[];
+  feedback: AdminFeedbackItem[];
+}> {
+  if (!supabase) {
+    return {
+      movies: [],
+      platforms: [],
+      websites: [],
+      config: null,
+      history: [],
+      syncTelemetry: [],
+      feedback: [],
+    };
+  }
+  const [mRes, pRes, wRes, cRes, hRes, sRes, fRes] = await Promise.all([
+    supabase.from("global_movie_blacklist").select("*").order("updated_at", { ascending: false }),
+    supabase.from("global_platform_settings").select("*").order("display_name"),
+    supabase.from("global_website_settings").select("*").order("domain"),
+    supabase.from("global_protection_settings").select("*").eq("id", "default").maybeSingle(),
+    supabase
+      .from("global_update_history")
+      .select("*")
+      .order("version_number", { ascending: false })
+      .limit(25),
+    supabase.from("extension_sync_status").select("*").order("last_synced_at", { ascending: false }),
+    supabase
+      .from("detection_feedback")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  return {
+    movies: (mRes.data ?? []) as AdminGlobalMovie[],
+    platforms: (pRes.data ?? []) as AdminGlobalPlatform[],
+    websites: (wRes.data ?? []) as AdminGlobalWebsite[],
+    config: (cRes.data ?? null) as AdminGlobalConfig | null,
+    history: (hRes.data ?? []) as AdminUpdateHistoryItem[],
+    syncTelemetry: (sRes.data ?? []) as AdminSyncTelemetryItem[],
+    feedback: (fRes.data ?? []) as AdminFeedbackItem[],
+  };
+}
+
+export async function upsertGlobalMovie(
+  actorUserId: string,
+  payload: Partial<AdminGlobalMovie> & { title: string }
+): Promise<void> {
+  if (!supabase) return;
+  const row = {
+    title: payload.title.trim(),
+    original_title: payload.original_title?.trim() || null,
+    alternative_titles: payload.alternative_titles ?? [],
+    regional_titles: payload.regional_titles ?? [],
+    transliterated_titles: payload.transliterated_titles ?? [],
+    spelling_variations: payload.spelling_variations ?? [],
+    character_names: payload.character_names ?? [],
+    movie_aliases: payload.movie_aliases ?? [],
+    language: payload.language?.trim() || "English",
+    release_year: payload.release_year ?? null,
+    release_date: payload.release_date || null,
+    content_type: payload.content_type ?? "movie",
+    protection_mode: payload.protection_mode ?? "spoiler_only",
+    is_mandatory: Boolean(payload.is_mandatory),
+    is_active: payload.is_active ?? true,
+    is_archived: payload.is_archived ?? false,
+    created_by: actorUserId,
+  };
+  const { error } = payload.id
+    ? await supabase.from("global_movie_blacklist").update(row).eq("id", payload.id)
+    : await supabase.from("global_movie_blacklist").insert(row);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateGlobalMovieFlags(
+  id: string,
+  patch: Partial<Pick<AdminGlobalMovie, "is_active" | "is_archived" | "is_mandatory" | "protection_mode">>
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from("global_movie_blacklist").update(patch).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteGlobalMovie(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from("global_movie_blacklist").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateGlobalPlatform(
+  actorUserId: string,
+  platformKey: string,
+  patch: Partial<Pick<AdminGlobalPlatform, "is_globally_enabled" | "is_mandatory" | "default_mode">>
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from("global_platform_settings")
+    .update({ ...patch, updated_by: actorUserId })
+    .eq("platform_key", platformKey);
+  if (error) throw new Error(error.message);
+}
+
+export async function upsertGlobalWebsite(
+  actorUserId: string,
+  payload: Partial<AdminGlobalWebsite> & { domain: string; display_name: string }
+): Promise<void> {
+  if (!supabase) return;
+  const row = {
+    domain: payload.domain.trim().toLowerCase(),
+    display_name: payload.display_name.trim(),
+    protection_scope: payload.protection_scope ?? "both",
+    default_blocking_enabled: Boolean(payload.default_blocking_enabled),
+    is_mandatory: Boolean(payload.is_mandatory),
+    is_active: payload.is_active ?? true,
+    is_archived: payload.is_archived ?? false,
+    created_by: actorUserId,
+  };
+  const { error } = payload.id
+    ? await supabase.from("global_website_settings").update(row).eq("id", payload.id)
+    : await supabase.from("global_website_settings").upsert(row, { onConflict: "domain" });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateGlobalProtectionConfig(
+  actorUserId: string,
+  patch: Partial<AdminGlobalConfig>
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from("global_protection_settings")
+    .update({ ...patch, updated_by: actorUserId })
+    .eq("id", "default");
+  if (error) throw new Error(error.message);
+}
+
+export async function publishGlobalUpdateRpc(
+  summary: string,
+  changeType = "global_publish"
+): Promise<number> {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data, error } = await supabase.rpc("publish_global_update", {
+    p_summary: summary || "Published global protection update",
+    p_change_type: changeType,
+  });
+  if (error) throw new Error(error.message);
+  return Number(data ?? 1);
+}
+
+export async function reviewDetectionFeedback(
+  actorUserId: string,
+  feedbackId: string,
+  reviewStatus: "valid" | "invalid" | "resolved",
+  notes: string
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from("detection_feedback")
+    .update({
+      review_status: reviewStatus,
+      reviewed_by: actorUserId,
+      reviewed_at: new Date().toISOString(),
+      admin_resolution_notes: notes,
+    })
+    .eq("id", feedbackId);
+  if (error) throw new Error(error.message);
 }

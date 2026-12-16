@@ -83,7 +83,7 @@ def main() -> None:
                 popup.wait_for_selector("text=Anti-Spoilix", timeout=10000)
 
                 # Switch to Watchlist tab & register a live user in Supabase via FastAPI
-                popup.click("button:has-text('Watchlist')")
+                popup.click("button:has-text('Lists')")
                 popup.click("button:has-text('Register')")
                 popup.fill("input[placeholder='Display name']", "Chrome E2E User")
                 popup.fill("input[placeholder='Email']", unique_email)
@@ -104,9 +104,9 @@ def main() -> None:
                 popup.locator("button[aria-label='Next episode']").first.click()
                 popup.wait_for_selector("text=E1", timeout=10000)
 
-                # Switch back to Protection tab & confirm PROTECTED hero + Context AI Active
+                # Switch back to Protection tab & confirm PROTECTION ACTIVE hero + Context AI Active
                 popup.click("button:has-text('Back to Shield')")
-                popup.wait_for_selector("text=PROTECTED", timeout=10000)
+                popup.wait_for_selector("text=PROTECTION ACTIVE", timeout=10000)
                 popup.wait_for_selector("text=Context AI Active", timeout=10000)
                 print("Popup verified: PROTECTED, watchlist S2 E1 set, Context AI Active!")
 

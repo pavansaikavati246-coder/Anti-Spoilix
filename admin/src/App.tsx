@@ -25,12 +25,21 @@ import {
   fetchAuditLogs,
   fetchGlobalBlocklist,
   fetchSelectedUserDashboard,
+  fetchTwoWayAdminState,
   toggleGlobalBlocklistTerm,
+  type AdminFeedbackItem,
+  type AdminGlobalConfig,
+  type AdminGlobalMovie,
+  type AdminGlobalPlatform,
+  type AdminGlobalWebsite,
+  type AdminSyncTelemetryItem,
+  type AdminUpdateHistoryItem,
   type AdminUserListItem,
   type AuditLogItem,
   type GlobalBlocklistItem,
   type SelectedUserDashboardData,
 } from "./services/adminData";
+import { GlobalControlCenter } from "./components/GlobalControlCenter";
 
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
@@ -44,13 +53,22 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
 
   // Admin state
-  const [activeView, setActiveView] = useState<"users" | "blocklist">("users");
+  const [activeView, setActiveView] = useState<"users" | "global" | "blocklist">("global");
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedDashboard, setSelectedDashboard] = useState<SelectedUserDashboardData | null>(null);
   const [loadingUserPanel, setLoadingUserPanel] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
+
+  // Two-Way Global Control state
+  const [globalMovies, setGlobalMovies] = useState<AdminGlobalMovie[]>([]);
+  const [globalPlatforms, setGlobalPlatforms] = useState<AdminGlobalPlatform[]>([]);
+  const [globalWebsites, setGlobalWebsites] = useState<AdminGlobalWebsite[]>([]);
+  const [globalConfig, setGlobalConfig] = useState<AdminGlobalConfig | null>(null);
+  const [updateHistory, setUpdateHistory] = useState<AdminUpdateHistoryItem[]>([]);
+  const [syncTelemetry, setSyncTelemetry] = useState<AdminSyncTelemetryItem[]>([]);
+  const [feedbackItems, setFeedbackItems] = useState<AdminFeedbackItem[]>([]);
 
   // Global Blocklist & Audit Logs
   const [blocklist, setBlocklist] = useState<GlobalBlocklistItem[]>([]);
@@ -84,14 +102,22 @@ export default function App() {
 
   const loadAdminOverview = useCallback(async () => {
     try {
-      const [userRows, blkRows, logRows] = await Promise.all([
+      const [userRows, blkRows, logRows, twoWay] = await Promise.all([
         fetchAllUsersForAdmin(),
         fetchGlobalBlocklist(),
         fetchAuditLogs(),
+        fetchTwoWayAdminState(),
       ]);
       setUsers(userRows);
       setBlocklist(blkRows);
       setAuditLogs(logRows);
+      setGlobalMovies(twoWay.movies);
+      setGlobalPlatforms(twoWay.platforms);
+      setGlobalWebsites(twoWay.websites);
+      setGlobalConfig(twoWay.config);
+      setUpdateHistory(twoWay.history);
+      setSyncTelemetry(twoWay.syncTelemetry);
+      setFeedbackItems(twoWay.feedback);
       setSelectedUserId((prev) => {
         if (prev && userRows.some((u) => u.id === prev)) return prev;
         return userRows[0]?.id ?? null;
@@ -186,6 +212,13 @@ export default function App() {
       .on("postgres_changes", { event: "*", schema: "public", table: "spoilers" }, handleRealtime)
       .on("postgres_changes", { event: "*", schema: "public", table: "global_blocklist" }, handleRealtime)
       .on("postgres_changes", { event: "*", schema: "public", table: "audit_logs" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "global_movie_blacklist" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "global_platform_settings" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "global_website_settings" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "global_protection_settings" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "global_update_history" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "extension_sync_status" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "detection_feedback" }, handleRealtime)
       .subscribe();
 
     return () => {
@@ -365,6 +398,17 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setActiveView("global")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold ${
+                activeView === "global"
+                  ? "bg-[#7C3AED] text-white"
+                  : "border border-[#303451] text-slate-300"
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" /> Global Control ({globalMovies.length})
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveView("users")}
               className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold ${
                 activeView === "users"
@@ -396,7 +440,19 @@ export default function App() {
         </div>
       </header>
 
-      {activeView === "users" ? (
+      {activeView === "global" ? (
+        <GlobalControlCenter
+          actorUserId={sessionUser.id}
+          movies={globalMovies}
+          platforms={globalPlatforms}
+          websites={globalWebsites}
+          config={globalConfig}
+          history={updateHistory}
+          syncTelemetry={syncTelemetry}
+          feedback={feedbackItems}
+          onRefresh={loadAdminOverview}
+        />
+      ) : activeView === "users" ? (
         <div className="mx-auto grid max-w-7xl gap-6 p-6 lg:grid-cols-[330px_1fr]">
           {/* LEFT SIDEBAR: Dynamic Users List */}
           <aside className="flex h-[calc(100vh-140px)] flex-col rounded-2xl border border-[#303451] bg-[#151A2E]/85 p-4">

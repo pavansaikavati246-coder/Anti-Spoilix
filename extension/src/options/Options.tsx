@@ -1,10 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type { SensitivityLevel, WatchlistEntry } from "@anti-spoilix/shared";
+import type {
+  ExtensionSyncState,
+  SensitivityLevel,
+  TwoWayPolicyBundle,
+  WatchlistEntry,
+} from "@anti-spoilix/shared";
 import {
   BarChart3,
   BookmarkCheck,
   Brain,
   Check,
+  Film,
   Globe,
   Home,
   Info,
@@ -65,6 +71,17 @@ import {
 import { extractSyncPayload } from "../services/protection.service";
 import { clearDecisionCache } from "../storage/cache-storage";
 import {
+  DEFAULT_POLICY_BUNDLE,
+  DEFAULT_SYNC_STATE,
+  loadProtectionHistory,
+  loadSyncState,
+  loadTwoWayPolicyBundle,
+  saveSyncState,
+  saveTwoWayPolicyBundle,
+  type ProtectionHistoryItem,
+} from "../storage/policy-storage";
+import { MoviesPlatformsPanel } from "./components/MoviesPlatformsPanel";
+import {
   DEFAULT_SETTINGS,
   loadExtensionSettings,
   loadProtectionStats,
@@ -74,6 +91,7 @@ import type { ExtensionSettings, LocalProtectionStats } from "../types";
 
 type TabId =
   | "general"
+  | "movies"
   | "ai"
   | "categories"
   | "websites"
@@ -85,6 +103,7 @@ type TabId =
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "general", label: "General", icon: Home },
+  { id: "movies", label: "Movies & Platforms", icon: Film },
   { id: "ai", label: "AI Detection", icon: Brain },
   { id: "categories", label: "Spoiler Categories", icon: Tag },
   { id: "websites", label: "Website Management", icon: Globe },
@@ -176,15 +195,24 @@ export const Options: React.FC = () => {
   const [datasetSamples, setDatasetSamples] = useState<DatasetSampleItem[]>([]);
   const [expandTopic, setExpandTopic] = useState("");
   const [expandingDataset, setExpandingDataset] = useState(false);
+  const [policyBundle, setPolicyBundle] = useState<TwoWayPolicyBundle>(DEFAULT_POLICY_BUNDLE);
+  const [syncState, setSyncState] = useState<ExtensionSyncState>(DEFAULT_SYNC_STATE);
+  const [localHistoryItems, setLocalHistoryItems] = useState<ProtectionHistoryItem[]>([]);
 
   const loadDynamicData = useCallback(
     async (loaded: ExtensionSettings, days: number) => {
-      const [h, statsLocal] = await Promise.all([
+      const [h, statsLocal, cachedBundle, cachedSync, localHist] = await Promise.all([
         probeBackendModelHealth(loaded.apiBaseUrl),
         loadProtectionStats(),
+        loadTwoWayPolicyBundle(),
+        loadSyncState(),
+        loadProtectionHistory(),
       ]);
       setHealthInfo(h);
       setLocalStats(statsLocal);
+      setPolicyBundle(cachedBundle);
+      setSyncState(cachedSync);
+      setLocalHistoryItems(localHist);
 
       try {
         const [pub, dsStats] = await Promise.all([
@@ -218,6 +246,15 @@ export const Options: React.FC = () => {
             setProfileLang(merged.preferredLanguage ?? "en");
             setProfileBio(merged.bio ?? "");
             await saveExtensionSettings(bundle.settingsPatch);
+            const savedTwoWay = await saveTwoWayPolicyBundle(bundle.twoWayPatch);
+            setPolicyBundle(savedTwoWay);
+            const updatedSync = await saveSyncState({
+              globalVersion: savedTwoWay.globalSettings.global_version,
+              lastSyncedAt: new Date().toISOString(),
+              syncStatus: "synced",
+              lastError: null,
+            });
+            setSyncState(updatedSync);
           }
         } catch {
           // Ignore transient Supabase read failure
@@ -271,6 +308,8 @@ export const Options: React.FC = () => {
         if (!bundle) return;
         setWatchlist(bundle.watchlist);
         await saveExtensionSettings(bundle.settingsPatch);
+        const savedTwoWay = await saveTwoWayPolicyBundle(bundle.twoWayPatch);
+        setPolicyBundle(savedTwoWay);
         const loaded = await loadExtensionSettings();
         setSettings(loaded);
         setProfileDisplayName(loaded.displayName ?? "");
@@ -1624,6 +1663,17 @@ export const Options: React.FC = () => {
                   </span>
                 </div>
               </div>
+            )}
+
+            {activeTab === "movies" && (
+              <MoviesPlatformsPanel
+                userId={settings.userId}
+                policyBundle={policyBundle}
+                syncState={syncState}
+                historyItems={localHistoryItems}
+                onRefresh={() => loadDynamicData(settings, daysRange)}
+                onNotify={notify}
+              />
             )}
 
             {activeTab === "about" && (

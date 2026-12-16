@@ -1,5 +1,6 @@
 import type { SiteAdapter } from "../adapters/adapter-interface";
 import { computeFingerprint } from "../utils/hash";
+import { extractVisualMediaCues } from "./vision-extractor";
 
 export interface ExtractedBatchItem {
   element_id: string;
@@ -44,10 +45,14 @@ export class ElementDetector {
     for (const el of containers) {
       if (this.isTracked(el)) continue;
       if (el.closest(".anti-spoilix-overlay-host")) continue;
-      const rawText = adapter.extractText(el);
-      if (rawText.length < minLength) continue;
+      const rawText = adapter.extractText(el).trim();
+      const visualText = extractVisualMediaCues(el).trim();
+      const combined = visualText && !rawText.includes(visualText.slice(0, 24))
+        ? `${rawText} ${visualText}`.trim()
+        : rawText || visualText;
+      if (combined.length < Math.min(minLength, 12)) continue;
 
-      const clipped = rawText.slice(0, 2000);
+      const clipped = combined.slice(0, 2200);
       const id = this.register(el);
       results.push({
         element_id: id,

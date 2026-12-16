@@ -1,19 +1,43 @@
 import type { DetectionDecision } from "@anti-spoilix/shared";
+import { isPrivateMessagingHost } from "../adapters/messaging.adapter";
 import { inferLocally } from "../local-ml/local-inference";
 import { getCachedDecisions, putCachedDecisions } from "../storage/cache-storage";
+import {
+  appendProtectionHistory,
+  loadTwoWayPolicyBundle,
+  type ProtectionHistoryItem,
+} from "../storage/policy-storage";
 import {
   loadExtensionSettings,
   updateProtectionStats,
 } from "../storage/settings-storage";
 import type { DetectBatchPayload, DetectBatchResult } from "../types";
 import { postBatchDetection } from "./api.service";
+import { resolveTwoWayPolicy } from "./policy-resolver";
 
 export async function analyzeBatchWithFallback(
   payload: DetectBatchPayload
 ): Promise<DetectBatchResult> {
-  const settings = await loadExtensionSettings();
-  if (!settings.enabled) {
-    await updateProtectionStats((s) => ({ ...s, aiStatus: "paused" }));
+  const [settings, policyBundle] = await Promise.all([
+    loadExtensionSettings(),
+    loadTwoWayPolicyBundle(),
+  ]);
+
+  const effectiveBundle = {
+    ...policyBundle,
+    personalProtectionEnabled: settings.enabled,
+    personalSensitivity: settings.sensitivity,
+    personalBlurPx: settings.blur_intensity_px,
+  };
+
+  // Evaluate site/platform-level early guard
+  const sitePolicy = resolveTwoWayPolicy(
+    "",
+    payload.domain,
+    { severity: "non_spoiler", confidence: 0 },
+    effectiveBundle
+  );
+  if (!sitePolicy.global_platform_enabled) {
     return {
       mode: "local_fallback",
       blurIntensityPx: settings.blur_intensity_px,
@@ -25,11 +49,40 @@ export async function analyzeBatchWithFallback(
         category: "none",
         confidence: 1,
         action: "allow",
-        reason: "protection_disabled",
+        reason: "platform_globally_disabled",
         detected_entities: [],
         mode: "local_fallback",
+        policy_source: "disabled_platform",
       })),
     };
+  }
+
+  if (sitePolicy.website_blocked && payload.items.length > 0) {
+    return {
+      mode: "local_fallback",
+      blurIntensityPx: settings.blur_intensity_px,
+      decisions: [
+        {
+          element_id: payload.items[0].element_id,
+          fingerprint: payload.items[0].fingerprint,
+          is_spoiler: true,
+          severity: "major_spoiler",
+          category: "plot_twist",
+          confidence: 1,
+          action: "block_site",
+          reason: sitePolicy.reason,
+          detected_entities: [],
+          mode: "local_fallback",
+          policy_source: sitePolicy.policy_source,
+          mandatory_locked: sitePolicy.mandatory_locked,
+          website_blocked: true,
+        },
+      ],
+    };
+  }
+
+  if (!settings.enabled) {
+    await updateProtectionStats((s) => ({ ...s, aiStatus: "paused" }));
   }
 
   const cachedMap = await getCachedDecisions(payload.items.map((i) => i.fingerprint));
@@ -38,8 +91,11 @@ export async function analyzeBatchWithFallback(
   let remoteOrFallbackDecisions: DetectionDecision[] = [];
   let activeMode: "cloud_ai" | "local_fallback" | "cached" = "cached";
 
+  // Respect Private Messaging default: keep WhatsApp Web / Snapchat Web / Discord Web local unless explicit consent
+  const useLocalPrivacyOnly = isPrivateMessagingHost(payload.domain) && !settings.telemetryOptIn;
+
   if (unresolved.length > 0) {
-    if (settings.authToken) {
+    if (settings.authToken && !useLocalPrivacyOnly) {
       try {
         const resp = await postBatchDetection(settings.apiBaseUrl, settings.authToken, {
           domain: payload.domain,
@@ -57,7 +113,7 @@ export async function analyzeBatchWithFallback(
         await putCachedDecisions(remoteOrFallbackDecisions);
         await updateProtectionStats((s) => ({
           ...s,
-          aiStatus: "cloud_ai_active",
+          aiStatus: settings.enabled ? "cloud_ai_active" : "paused",
           modelVersion: resp.model_version,
           lastError: null,
         }));
@@ -67,7 +123,7 @@ export async function analyzeBatchWithFallback(
           activeMode = "local_fallback";
           await updateProtectionStats((s) => ({
             ...s,
-            aiStatus: "local_fallback",
+            aiStatus: settings.enabled ? "local_fallback" : "paused",
             lastError: err instanceof Error ? err.message : "Backend unreachable",
           }));
         }
@@ -75,7 +131,10 @@ export async function analyzeBatchWithFallback(
     } else if (settings.use_local_fallback) {
       remoteOrFallbackDecisions = inferLocally(unresolved, payload.domain, settings);
       activeMode = "local_fallback";
-      await updateProtectionStats((s) => ({ ...s, aiStatus: "local_fallback" }));
+      await updateProtectionStats((s) => ({
+        ...s,
+        aiStatus: settings.enabled ? "local_fallback" : "paused",
+      }));
     }
   }
 
@@ -84,7 +143,8 @@ export async function analyzeBatchWithFallback(
     byId.set(d.element_id, d);
   }
 
-  const finalDecisions = payload.items.map((item) => {
+  const historyBuffer: ProtectionHistoryItem[] = [];
+  const finalDecisions: DetectionDecision[] = payload.items.map((item) => {
     const resolved = byId.get(item.element_id);
     let decision = resolved ?? cachedMap[item.fingerprint];
     if (!decision) {
@@ -104,30 +164,79 @@ export async function analyzeBatchWithFallback(
       decision = { ...decision, element_id: item.element_id };
     }
 
-    // Enforce Supabase custom keywords & global blocklist immediately even for cached/cloud allow results
-    const lowerText = item.text.toLowerCase();
-    const matchedGlobal = (settings.globalBlocklist ?? []).find((t) =>
-      lowerText.includes(t.toLowerCase())
+    // Two-Way Policy Resolution Engine evaluation (Global + Personal + Protection Modes)
+    const policy = resolveTwoWayPolicy(
+      item.text,
+      payload.domain,
+      {
+        severity: decision.severity,
+        confidence: decision.confidence,
+        category: decision.category,
+      },
+      effectiveBundle
     );
-    const matchedKw = settings.custom_keywords.find((k) =>
-      lowerText.includes(k.keyword.toLowerCase())
-    );
-    if (decision.action === "allow" && (matchedGlobal || matchedKw)) {
-      const term = matchedGlobal ?? matchedKw!.keyword;
+
+    if (policy.effective_protection) {
       decision = {
         ...decision,
         is_spoiler: true,
-        severity: "potential_spoiler",
-        category: "plot_twist",
-        confidence: Math.max(decision.confidence, 0.88),
-        action: settings.auto_blur ? "blur" : "hide",
-        reason: matchedGlobal ? `global_blocklist:${term}` : `custom_keyword:${term}`,
-        matched_title: term,
+        severity:
+          policy.severity === "critical_spoiler" || policy.severity === "heavy_spoiler"
+            ? "major_spoiler"
+            : "potential_spoiler",
+        category: decision.category === "none" ? "plot_twist" : decision.category,
+        confidence: Math.max(
+          decision.confidence,
+          policy.protection_mode === "complete_movie_protection" ? 0.92 : 0.84
+        ),
+        action: policy.action,
+        reason: policy.reason,
+        matched_title: policy.movie_title ?? decision.matched_title,
+        policy_source: policy.policy_source,
+        protection_mode: policy.protection_mode,
+        four_tier_severity: policy.severity,
+        mandatory_locked: policy.mandatory_locked,
+        website_blocked: policy.website_blocked,
       };
+    } else if (!policy.personal_platform_enabled && !policy.mandatory_locked) {
+      return {
+        ...decision,
+        action: "allow" as const,
+        reason: policy.reason,
+        policy_source: policy.policy_source,
+      };
+    }
+
+    // Enforce legacy global_blocklist & custom_keywords overrides when enabled
+    if (decision.action === "allow" && settings.enabled) {
+      const lowerText = item.text.toLowerCase();
+      const matchedGlobal = (settings.globalBlocklist ?? []).find((t) =>
+        lowerText.includes(t.toLowerCase())
+      );
+      const matchedKw = settings.custom_keywords.find((k) =>
+        lowerText.includes(k.keyword.toLowerCase())
+      );
+      if (matchedGlobal || matchedKw) {
+        const term = matchedGlobal ?? matchedKw!.keyword;
+        decision = {
+          ...decision,
+          is_spoiler: true,
+          severity: "potential_spoiler",
+          category: "plot_twist",
+          confidence: Math.max(decision.confidence, 0.88),
+          action: settings.auto_blur ? "blur" : "hide",
+          reason: matchedGlobal ? `global_blocklist:${term}` : `custom_keyword:${term}`,
+          matched_title: term,
+          policy_source: matchedGlobal ? "global_blocklist" : "personal",
+          protection_mode: policy.protection_mode,
+          four_tier_severity: "heavy_spoiler",
+        };
+      }
     }
 
     if (
       decision.action !== "allow" &&
+      !decision.mandatory_locked &&
       settings.disabledCategories.includes(decision.category)
     ) {
       return {
@@ -136,12 +245,30 @@ export async function analyzeBatchWithFallback(
         reason: `category_disabled:${decision.category}`,
       };
     }
+
+    if (decision.action !== "allow") {
+      historyBuffer.push({
+        id: `${Date.now()}-${item.element_id}`,
+        timestamp: new Date().toISOString(),
+        domain: payload.domain,
+        platform: policy.platform,
+        movieTitle: decision.matched_title ?? null,
+        policySource: decision.policy_source ?? "ai_ml",
+        protectionMode: decision.protection_mode ?? "spoiler_only",
+        severity: decision.four_tier_severity ?? decision.severity,
+        action: decision.action,
+      });
+    }
     return decision;
   });
 
+  if (historyBuffer.length > 0) {
+    await appendProtectionHistory(historyBuffer);
+  }
+
   const spoilersCount = finalDecisions.filter((d) => d.is_spoiler).length;
   const blockedCount = finalDecisions.filter(
-    (d) => d.action === "blur" || d.action === "hide"
+    (d) => d.action === "blur" || d.action === "hide" || d.action === "warn" || d.action === "block_site"
   ).length;
 
   if (spoilersCount > 0 || blockedCount > 0) {
@@ -155,6 +282,6 @@ export async function analyzeBatchWithFallback(
   return {
     decisions: finalDecisions,
     mode: activeMode,
-    blurIntensityPx: settings.blur_intensity_px,
+    blurIntensityPx: settings.blur_intensity_px || policyBundle.globalSettings.default_blur_intensity_px,
   };
 }

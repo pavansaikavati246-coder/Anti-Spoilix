@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Anti-Spoilix",
-  "version": "1.0.0",
-  "description": "Browse. Watch. Read. Stay Spoiler-Free. Context-aware AI/NLP spoiler detection tailored to your viewing progress.",
+  "version": "2.1.0",
+  "description": "Browse. Watch. Read. Stay Spoiler-Free. Two-Way Global & Personal AI/NLP spoiler protection tailored to your viewing progress.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -30,11 +30,18 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://www.youtube.com/*",
-    "https://www.reddit.com/*",
-    "https://old.reddit.com/*",
+    "https://*.instagram.com/*",
+    "https://*.facebook.com/*",
+    "https://web.whatsapp.com/*",
+    "https://*.snapchat.com/*",
+    "https://*.youtube.com/*",
+    "https://*.reddit.com/*",
     "https://x.com/*",
     "https://twitter.com/*",
+    "https://*.tiktok.com/*",
+    "https://*.threads.net/*",
+    "https://*.threads.com/*",
+    "https://*.discord.com/*",
     "https://www.imdb.com/*",
     "https://*.fandom.com/*",
     "https://www.rottentomatoes.com/*",
@@ -49,18 +56,24 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.youtube.com/*",
-        "https://www.reddit.com/*",
-        "https://old.reddit.com/*",
+        "https://*.instagram.com/*",
+        "https://*.facebook.com/*",
+        "https://web.whatsapp.com/*",
+        "https://*.snapchat.com/*",
+        "https://*.youtube.com/*",
+        "https://*.reddit.com/*",
         "https://x.com/*",
         "https://twitter.com/*",
-        "https://www.imdb.com/*",
-        "https://*.fandom.com/*",
-        "https://www.rottentomatoes.com/*",
-        "https://www.ign.com/*",
-        "https://news.ycombinator.com/*",
+        "https://*.tiktok.com/*",
+        "https://*.threads.net/*",
+        "https://*.threads.com/*",
+        "https://*.discord.com/*",
+        "https://*/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
+      ],
+      "exclude_matches": [
+        "https://anti-spoilix-admin.vercel.app/*"
       ],
       "js": [
         "content/content.js"

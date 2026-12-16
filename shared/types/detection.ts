@@ -1,3 +1,5 @@
+import type { FourTierSeverity, MovieProtectionMode, PolicySource } from "./policy";
+
 export type SpoilerSeverity =
   | "non_spoiler"
   | "potential_spoiler"
@@ -11,7 +13,7 @@ export type SpoilerCategory =
   | "identity_revelation"
   | "episode_revelation";
 
-export type ProtectionAction = "allow" | "blur" | "hide";
+export type ProtectionAction = "allow" | "blur" | "hide" | "warn" | "block_site";
 
 export type DetectionSourceMode = "cloud_ai" | "local_fallback" | "cached";
 
@@ -45,6 +47,11 @@ export interface DetectionDecision {
   detected_entities: string[];
   mode: DetectionSourceMode;
   detection_event_id?: string | null;
+  policy_source?: PolicySource;
+  protection_mode?: MovieProtectionMode;
+  four_tier_severity?: FourTierSeverity;
+  mandatory_locked?: boolean;
+  website_blocked?: boolean;
 }
 
 export interface BatchDetectionResponse {

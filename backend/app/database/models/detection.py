@@ -52,6 +52,10 @@ class DetectionFeedback(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     review_status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    movie_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    predicted_severity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    actual_expectation: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    admin_resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SpoilerDatasetSample(Base, UUIDPrimaryKeyMixin, TimestampMixin):

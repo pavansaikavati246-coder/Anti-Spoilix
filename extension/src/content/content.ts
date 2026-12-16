@@ -4,7 +4,7 @@ import type { DetectBatchResult, ExtensionMessage } from "../types";
 import { extractDomain } from "../utils/hash";
 import { ElementDetector } from "./detector";
 import { DebouncedDomObserver, NavigationMonitor } from "./observer";
-import { applySpoilerProtection } from "./spoiler-overlay";
+import { applySpoilerProtection, applyWebsiteBlockOverlay } from "./spoiler-overlay";
 
 const detector = new ElementDetector();
 let pageRegistered = false;
@@ -26,6 +26,15 @@ async function sendRuntimeMessage<T>(msg: ExtensionMessage): Promise<T | null> {
 
 async function scanDom(): Promise<void> {
   const domain = extractDomain(window.location.href);
+  const siteCheck = await sendRuntimeMessage<{ websiteBlocked: boolean; mandatoryLocked: boolean }>({
+    type: "CHECK_WEBSITE_POLICY",
+    payload: { domain },
+  });
+  if (siteCheck?.websiteBlocked) {
+    applyWebsiteBlockOverlay(domain, Boolean(siteCheck.mandatoryLocked));
+    return;
+  }
+
   const adapter = resolveSiteAdapter(window.location.hostname);
   const items = detector.extractUnseenItems(document, adapter);
 
@@ -55,7 +64,11 @@ async function scanDom(): Promise<void> {
     if (!result?.decisions) continue;
 
     for (const decision of result.decisions) {
-      if (decision.action === "blur" || decision.action === "hide") {
+      if (decision.action === "block_site") {
+        applyWebsiteBlockOverlay(domain, Boolean(decision.mandatory_locked));
+        return;
+      }
+      if (decision.action === "blur" || decision.action === "hide" || decision.action === "warn") {
         const el = detector.getElement(decision.element_id);
         if (el) {
           applySpoilerProtection(el, decision, result.blurIntensityPx || 12, {
@@ -67,7 +80,9 @@ async function scanDom(): Promise<void> {
                   fingerprint: dec.fingerprint,
                   domain,
                   feedback_type: "false_positive",
-                  notes: "Reported from Anti-Spoilix webpage overlay",
+                  movie_title: dec.matched_title ?? undefined,
+                  predicted_severity: dec.four_tier_severity ?? dec.severity,
+                  notes: `Reported from ${dec.protection_mode ?? "spoiler_only"} overlay (${dec.policy_source ?? "ai_ml"})`,
                 },
               });
             },

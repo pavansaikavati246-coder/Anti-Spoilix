@@ -43,15 +43,18 @@ if (typeof chrome !== "undefined") {
     setupContextMenu();
     registerAlarms();
     void loadExtensionSettings().then((s) => updateBadge(s.enabled, !s.authToken));
+    void syncRulesFromBackend();
     void ensureBackgroundRealtime();
   });
 
   chrome.runtime.onStartup.addListener(() => {
     registerAlarms();
     void loadExtensionSettings().then((s) => updateBadge(s.enabled, !s.authToken));
+    void syncRulesFromBackend();
     void ensureBackgroundRealtime();
   });
 
+  void syncRulesFromBackend();
   void ensureBackgroundRealtime();
 
   chrome.contextMenus?.onClicked.addListener((info) => {

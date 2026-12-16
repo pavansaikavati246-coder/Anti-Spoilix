@@ -46,7 +46,8 @@ export interface ExtensionMessage {
     | "SUBMIT_FEEDBACK"
     | "MARK_SAFE"
     | "SYNC_SETTINGS"
-    | "INCREMENT_PAGE";
+    | "INCREMENT_PAGE"
+    | "CHECK_WEBSITE_POLICY";
   payload?: unknown;
 }
 

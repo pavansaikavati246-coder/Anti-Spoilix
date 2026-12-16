@@ -1,10 +1,16 @@
 import {
+  loadTwoWayPolicyBundle,
+  saveSyncState,
+  saveTwoWayPolicyBundle,
+} from "../storage/policy-storage";
+import {
   loadExtensionSettings,
   saveExtensionSettings,
   updateProtectionStats,
 } from "../storage/settings-storage";
 import { fetchRemoteProtectionRules, probeBackendModelHealth } from "./api.service";
 import {
+  fetchGlobalProtectionFromSupabase,
   fetchSupabaseSyncBundle,
   getActiveSupabaseAuth,
   isSupabaseConfigured,
@@ -13,10 +19,12 @@ import {
 export async function syncRulesFromBackend(): Promise<boolean> {
   let settings = await loadExtensionSettings();
   const health = await probeBackendModelHealth(settings.apiBaseUrl);
+  const nowIso = new Date().toISOString();
 
-  // 1. Refresh Supabase session & sync directly from Supabase tables under RLS
+  // 1. Refresh Supabase session & sync Two-Way Global + Personal protection under RLS
   if (isSupabaseConfigured()) {
     try {
+      await saveSyncState({ syncStatus: "syncing" });
       const supaAuth = await getActiveSupabaseAuth();
       if (supaAuth) {
         if (supaAuth.accessToken !== settings.authToken || supaAuth.userId !== settings.userId) {
@@ -29,6 +37,13 @@ export async function syncRulesFromBackend(): Promise<boolean> {
         const bundle = await fetchSupabaseSyncBundle(supaAuth.userId);
         if (bundle) {
           const merged = await saveExtensionSettings(bundle.settingsPatch);
+          const nextBundle = await saveTwoWayPolicyBundle(bundle.twoWayPatch);
+          await saveSyncState({
+            globalVersion: Number(nextBundle.globalSettings.global_version || 1),
+            lastSyncedAt: nowIso,
+            syncStatus: "synced",
+            lastError: null,
+          });
           await updateProtectionStats((s) => ({
             ...s,
             aiStatus: !merged.enabled
@@ -38,14 +53,36 @@ export async function syncRulesFromBackend(): Promise<boolean> {
                 : "local_fallback",
             modelVersion: health.model_version,
             modelAlgorithm: health.algorithm,
-            lastSyncedAt: new Date().toISOString(),
+            lastSyncedAt: nowIso,
             lastError: null,
           }));
           return true;
         }
+      } else {
+        // Anonymous / unauthenticated client still retrieves published active global configs
+        // without touching any personal settings stored locally.
+        const globalOnly = await fetchGlobalProtectionFromSupabase();
+        if (globalOnly) {
+          const existingBundle = await loadTwoWayPolicyBundle();
+          const nextBundle = await saveTwoWayPolicyBundle({
+            ...globalOnly,
+            personalMovies: existingBundle.personalMovies,
+            personalPlatformPrefs: existingBundle.personalPlatformPrefs,
+            personalWebsitePrefs: existingBundle.personalWebsitePrefs,
+          });
+          await saveSyncState({
+            globalVersion: Number(nextBundle.globalSettings.global_version || 1),
+            lastSyncedAt: nowIso,
+            syncStatus: "synced",
+            lastError: null,
+          });
+        }
       }
-    } catch {
-      // Fall back to FastAPI sync below
+    } catch (err) {
+      await saveSyncState({
+        syncStatus: "offline_cached",
+        lastError: err instanceof Error ? err.message : "Supabase sync unavailable",
+      });
     }
   }
 
