@@ -441,6 +441,19 @@ export const Popup: React.FC = () => {
                 {" • "}
                 {(snapshot.syncState ?? DEFAULT_SYNC_STATE).syncStatus === "synced" ? "Synced" : "Cached"}
               </button>
+              {settings.userId ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  Live: {settings.displayName ?? settings.userEmail}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setView("watchlist")}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                >
+                  Connect Account →
+                </button>
+              )}
             </div>
           </div>
 

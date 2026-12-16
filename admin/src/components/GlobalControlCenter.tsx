@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Activity,
   Archive,
   CheckCircle2,
   Film,
@@ -30,6 +31,7 @@ import {
   type AdminGlobalWebsite,
   type AdminSyncTelemetryItem,
   type AdminUpdateHistoryItem,
+  type LiveExtensionActivityItem,
 } from "../services/adminData";
 
 interface Props {
@@ -41,6 +43,8 @@ interface Props {
   history: AdminUpdateHistoryItem[];
   syncTelemetry: AdminSyncTelemetryItem[];
   feedback: AdminFeedbackItem[];
+  liveActivity: LiveExtensionActivityItem[];
+  globalLiveTotals: { pages: number; detected: number; blocked: number };
   onRefresh: () => Promise<void>;
 }
 
@@ -53,10 +57,12 @@ export const GlobalControlCenter: React.FC<Props> = ({
   history,
   syncTelemetry,
   feedback,
+  liveActivity,
+  globalLiveTotals,
   onRefresh,
 }) => {
   const [subTab, setSubTab] = useState<
-    "movies" | "platforms" | "websites" | "config" | "feedback"
+    "movies" | "platforms" | "websites" | "config" | "feedback" | "live"
   >("movies");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -239,6 +245,18 @@ export const GlobalControlCenter: React.FC<Props> = ({
               {feedback.filter((f) => f.review_status === "pending").length}
             </div>
           </div>
+          <div className="rounded-xl border border-[#303451] bg-[#0B1020]/70 p-3">
+            <div className="text-slate-400">Live Pages Scanned</div>
+            <div className="mt-1 text-2xl font-extrabold text-emerald-300">
+              {globalLiveTotals.pages}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#303451] bg-[#0B1020]/70 p-3">
+            <div className="text-slate-400">Live Spoilers Blocked</div>
+            <div className="mt-1 text-2xl font-extrabold text-purple-300">
+              {globalLiveTotals.blocked}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -247,6 +265,7 @@ export const GlobalControlCenter: React.FC<Props> = ({
         {(
           [
             ["movies", "Global Movies", Film],
+            ["live", `Live Extension Feed (${liveActivity.length})`, Activity],
             ["platforms", "Platforms (10)", Globe],
             ["websites", "Configured Websites", ShieldAlert],
             ["config", "Global Config & Sync", Settings],
@@ -532,6 +551,51 @@ export const GlobalControlCenter: React.FC<Props> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* LIVE CHROME EXTENSION STREAM */}
+      {subTab === "live" && (
+        <div className="space-y-3 rounded-2xl border border-[#303451] bg-[#151A2E]/90 p-5 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live Chrome Extension Telemetry Stream (Realtime DB)
+            </h3>
+            <span className="text-slate-400">
+              Detected: {globalLiveTotals.detected} • Blocked: {globalLiveTotals.blocked}
+            </span>
+          </div>
+          {liveActivity.length === 0 ? (
+            <p className="text-slate-400">
+              Waiting for signed-in Chrome Extensions to browse webpages... Every page scan streams here automatically.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
+              {liveActivity.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#303451] bg-[#0B1020]/70 p-3"
+                >
+                  <div>
+                    <div className="font-bold text-sm text-white">
+                      {item.domain}{" "}
+                      <span className="text-xs font-normal text-purple-300">
+                        ({item.user_email})
+                      </span>
+                    </div>
+                    <div className="text-slate-400 mt-0.5">
+                      {item.item_count} DOM blocks analyzed • {item.spoiler_count} spoilers detected •{" "}
+                      {item.blocked_count} blocked ({item.mode})
+                    </div>
+                  </div>
+                  <span className="text-slate-400">
+                    {new Date(item.created_at).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

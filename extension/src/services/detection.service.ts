@@ -14,10 +14,12 @@ import {
 import type { DetectBatchPayload, DetectBatchResult } from "../types";
 import { postBatchDetection } from "./api.service";
 import { resolveTwoWayPolicy } from "./policy-resolver";
+import { recordLiveExtensionScanInSupabase } from "./supabase.service";
 
 export async function analyzeBatchWithFallback(
   payload: DetectBatchPayload
 ): Promise<DetectBatchResult> {
+  const startedAt = Date.now();
   const [settings, policyBundle] = await Promise.all([
     loadExtensionSettings(),
     loadTwoWayPolicyBundle(),
@@ -277,6 +279,39 @@ export async function analyzeBatchWithFallback(
       spoilersDetected: s.spoilersDetected + spoilersCount,
       spoilersBlocked: s.spoilersBlocked + blockedCount,
     }));
+  }
+
+  if (settings.userId && payload.items.length > 0) {
+    const privateHost = isPrivateMessagingHost(payload.domain);
+    const blockedItems = finalDecisions
+      .filter((d) => d.action !== "allow")
+      .slice(0, 5)
+      .map((d) => {
+        const srcItem = payload.items.find((i) => i.element_id === d.element_id);
+        return {
+          fingerprint: d.fingerprint,
+          movieTitle: d.matched_title ?? null,
+          category: d.category,
+          severity: d.four_tier_severity ?? d.severity,
+          snippet: privateHost
+            ? `[Protected private message on ${payload.domain}]`
+            : (srcItem?.text || "Detected spoiler content").slice(0, 280),
+          reason: d.reason,
+        };
+      });
+
+    void recordLiveExtensionScanInSupabase(settings.userId, {
+      domain: payload.domain,
+      mode: activeMode,
+      modelVersion: activeMode === "cloud_ai" ? "calibrated_linear_svm_v2" : "local_fallback_v2",
+      itemCount: payload.items.length,
+      spoilerCount: spoilersCount,
+      blockedCount: blockedCount,
+      latencyMs: Date.now() - startedAt,
+      blockedItems,
+    }).catch(() => {
+      // Never block DOM protection if telemetry fails
+    });
   }
 
   return {

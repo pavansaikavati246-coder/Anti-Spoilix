@@ -37,6 +37,7 @@ import {
   type AdminUserListItem,
   type AuditLogItem,
   type GlobalBlocklistItem,
+  type LiveExtensionActivityItem,
   type SelectedUserDashboardData,
 } from "./services/adminData";
 import { GlobalControlCenter } from "./components/GlobalControlCenter";
@@ -69,6 +70,12 @@ export default function App() {
   const [updateHistory, setUpdateHistory] = useState<AdminUpdateHistoryItem[]>([]);
   const [syncTelemetry, setSyncTelemetry] = useState<AdminSyncTelemetryItem[]>([]);
   const [feedbackItems, setFeedbackItems] = useState<AdminFeedbackItem[]>([]);
+  const [liveActivity, setLiveActivity] = useState<LiveExtensionActivityItem[]>([]);
+  const [globalLiveTotals, setGlobalLiveTotals] = useState<{
+    pages: number;
+    detected: number;
+    blocked: number;
+  }>({ pages: 0, detected: 0, blocked: 0 });
 
   // Global Blocklist & Audit Logs
   const [blocklist, setBlocklist] = useState<GlobalBlocklistItem[]>([]);
@@ -118,6 +125,8 @@ export default function App() {
       setUpdateHistory(twoWay.history);
       setSyncTelemetry(twoWay.syncTelemetry);
       setFeedbackItems(twoWay.feedback);
+      setLiveActivity(twoWay.liveActivity);
+      setGlobalLiveTotals(twoWay.globalLiveTotals);
       setSelectedUserId((prev) => {
         if (prev && userRows.some((u) => u.id === prev)) return prev;
         return userRows[0]?.id ?? null;
@@ -219,6 +228,12 @@ export default function App() {
       .on("postgres_changes", { event: "*", schema: "public", table: "global_update_history" }, handleRealtime)
       .on("postgres_changes", { event: "*", schema: "public", table: "extension_sync_status" }, handleRealtime)
       .on("postgres_changes", { event: "*", schema: "public", table: "detection_feedback" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "detection_history" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "detection_events" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "aggregated_statistics" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_movie_blacklist" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_platform_preferences" }, handleRealtime)
+      .on("postgres_changes", { event: "*", schema: "public", table: "protected_websites" }, handleRealtime)
       .subscribe();
 
     return () => {
@@ -450,6 +465,8 @@ export default function App() {
           history={updateHistory}
           syncTelemetry={syncTelemetry}
           feedback={feedbackItems}
+          liveActivity={liveActivity}
+          globalLiveTotals={globalLiveTotals}
           onRefresh={loadAdminOverview}
         />
       ) : activeView === "users" ? (
@@ -722,6 +739,86 @@ export default function App() {
                   </section>
                 </div>
 
+                {/* Personal Two-Way Movies, Platforms & Sync State */}
+                <div className="grid gap-5 md:grid-cols-2">
+                  <section className="rounded-2xl border border-[#303451] bg-[#151A2E]/85 p-5">
+                    <h3 className="mb-3 flex items-center justify-between text-base font-bold">
+                      <span>Personal Movie Blacklist ({selectedDashboard.personalMovies.length})</span>
+                      {selectedDashboard.syncStatus && (
+                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                          Ext v{selectedDashboard.syncStatus.extension_version} • Global v
+                          {selectedDashboard.syncStatus.synced_version}
+                        </span>
+                      )}
+                    </h3>
+                    {selectedDashboard.personalMovies.length === 0 ? (
+                      <div className="text-sm text-slate-400">No personal movies added by this user.</div>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedDashboard.personalMovies.map((m) => (
+                          <div
+                            key={m.id}
+                            className="flex items-center justify-between rounded-xl border border-[#303451]/70 bg-[#0B1020]/60 px-3 py-2 text-sm"
+                          >
+                            <div>
+                              <div className="font-semibold">{m.title}</div>
+                              <div className="text-xs text-slate-400">
+                                {m.language} • {m.protection_mode}
+                              </div>
+                            </div>
+                            <span
+                              className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                                m.is_active
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-slate-700 text-slate-300"
+                              }`}
+                            >
+                              {m.is_active ? "Active" : "Paused"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-[#303451] bg-[#151A2E]/85 p-5">
+                    <h3 className="mb-3 text-base font-bold">
+                      Platform &amp; Website Rules ({selectedDashboard.personalPlatforms.length} plat /{" "}
+                      {selectedDashboard.personalWebsites.length} sites)
+                    </h3>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedDashboard.personalPlatforms.map((p) => (
+                          <span
+                            key={p.platform_key}
+                            className={`rounded-full px-2.5 py-1 font-semibold ${
+                              p.is_enabled
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-slate-700 text-slate-300"
+                            }`}
+                          >
+                            {p.platform_key}: {p.is_enabled ? "ON" : "OFF"}
+                          </span>
+                        ))}
+                        {selectedDashboard.personalPlatforms.length === 0 && (
+                          <span className="text-slate-400">Using default global platform availability.</span>
+                        )}
+                      </div>
+                      {selectedDashboard.personalWebsites.map((w) => (
+                        <div
+                          key={w.domain}
+                          className="flex items-center justify-between rounded-lg border border-[#303451]/70 bg-[#0B1020]/60 px-2.5 py-1.5"
+                        >
+                          <span>{w.domain}</span>
+                          <span className="text-purple-300">
+                            {w.website_level_block ? "Site Block ON" : w.mode}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+
                 {/* 7: Account Activity */}
                 <section className="rounded-2xl border border-[#303451] bg-[#151A2E]/85 p-5">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -729,6 +826,7 @@ export default function App() {
                       <Activity className="h-4 w-4 text-[#22C55E]" /> Account Activity
                     </h3>
                     <div className="flex gap-3 text-xs text-slate-300">
+                      <span>Pages: {selectedDashboard.activity.pages_protected}</span>
                       <span>Scans: {selectedDashboard.activity.total_scans}</span>
                       <span>
                         Spoilers Detected: {selectedDashboard.activity.total_spoilers_detected}

@@ -60,6 +60,7 @@ export interface SelectedUserDashboardData {
     store_minimal_history: boolean;
   } | null;
   activity: {
+    pages_protected: number;
     total_scans: number;
     total_spoilers_detected: number;
     total_spoilers_blocked: number;
@@ -85,6 +86,42 @@ export interface SelectedUserDashboardData {
       created_at: string;
     }>;
   };
+  personalMovies: Array<{
+    id: string;
+    title: string;
+    language: string;
+    protection_mode: string;
+    is_active: boolean;
+    created_at: string;
+  }>;
+  personalPlatforms: Array<{
+    platform_key: string;
+    is_enabled: boolean;
+    updated_at: string;
+  }>;
+  personalWebsites: Array<{
+    domain: string;
+    mode: string;
+    website_level_block: boolean;
+  }>;
+  syncStatus: {
+    synced_version: number;
+    extension_version: string;
+    status: string;
+    last_synced_at: string;
+  } | null;
+}
+
+export interface LiveExtensionActivityItem {
+  id: string;
+  user_id: string;
+  user_email: string;
+  domain: string;
+  mode: string;
+  item_count: number;
+  spoiler_count: number;
+  blocked_count: number;
+  created_at: string;
 }
 
 export interface GlobalBlocklistItem {
@@ -281,6 +318,11 @@ export async function fetchSelectedUserDashboard(
     consentRes,
     histRes,
     spoilersRes,
+    aggRes,
+    uMoviesRes,
+    uPlatRes,
+    uSitesRes,
+    uSyncRes,
   ] = await Promise.all([
     supabase
       .from("users")
@@ -336,6 +378,30 @@ export async function fetchSelectedUserDashboard(
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(15),
+    supabase
+      .from("aggregated_statistics")
+      .select("pages_protected,items_analyzed,spoilers_detected,spoilers_blocked")
+      .eq("user_id", userId),
+    supabase
+      .from("user_movie_blacklist")
+      .select("id,title,language,protection_mode,is_active,created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("user_platform_preferences")
+      .select("platform_key,is_enabled,updated_at")
+      .eq("user_id", userId)
+      .order("platform_key"),
+    supabase
+      .from("protected_websites")
+      .select("domain,mode,website_level_block")
+      .eq("user_id", userId)
+      .order("domain"),
+    supabase
+      .from("extension_sync_status")
+      .select("synced_version,extension_version,status,last_synced_at")
+      .eq("user_id", userId)
+      .maybeSingle(),
   ]);
 
   if (userRes.error) throw new Error(userRes.error.message);
@@ -432,9 +498,19 @@ export async function fetchSelectedUserDashboard(
         }
       : null,
     activity: {
+      pages_protected: (aggRes.data ?? []).reduce(
+        (sum: number, r: any) => sum + Number(r.pages_protected ?? 0),
+        0
+      ),
       total_scans: historyRows.length,
-      total_spoilers_detected: historyRows.reduce((s, r) => s + r.spoiler_count, 0),
-      total_spoilers_blocked: historyRows.reduce((s, r) => s + r.blocked_count, 0),
+      total_spoilers_detected: Math.max(
+        historyRows.reduce((s, r) => s + r.spoiler_count, 0),
+        (aggRes.data ?? []).reduce((sum: number, r: any) => sum + Number(r.spoilers_detected ?? 0), 0)
+      ),
+      total_spoilers_blocked: Math.max(
+        historyRows.reduce((s, r) => s + r.blocked_count, 0),
+        (aggRes.data ?? []).reduce((sum: number, r: any) => sum + Number(r.spoilers_blocked ?? 0), 0)
+      ),
       recent_history: historyRows,
       recent_spoilers: (spoilersRes.data ?? []).map((sp: any) => ({
         id: String(sp.id),
@@ -448,6 +524,32 @@ export async function fetchSelectedUserDashboard(
         created_at: String(sp.created_at),
       })),
     },
+    personalMovies: (uMoviesRes.data ?? []).map((m: any) => ({
+      id: String(m.id),
+      title: String(m.title),
+      language: String(m.language ?? "English"),
+      protection_mode: String(m.protection_mode ?? "spoiler_only"),
+      is_active: Boolean(m.is_active),
+      created_at: String(m.created_at),
+    })),
+    personalPlatforms: (uPlatRes.data ?? []).map((p: any) => ({
+      platform_key: String(p.platform_key),
+      is_enabled: Boolean(p.is_enabled),
+      updated_at: String(p.updated_at),
+    })),
+    personalWebsites: (uSitesRes.data ?? []).map((w: any) => ({
+      domain: String(w.domain),
+      mode: String(w.mode ?? "protect"),
+      website_level_block: Boolean(w.website_level_block),
+    })),
+    syncStatus: uSyncRes.data
+      ? {
+          synced_version: Number(uSyncRes.data.synced_version ?? 1),
+          extension_version: String(uSyncRes.data.extension_version ?? "2.1.0"),
+          status: String(uSyncRes.data.status ?? "synced"),
+          last_synced_at: String(uSyncRes.data.last_synced_at),
+        }
+      : null,
   };
 }
 
@@ -537,6 +639,8 @@ export async function fetchTwoWayAdminState(): Promise<{
   history: AdminUpdateHistoryItem[];
   syncTelemetry: AdminSyncTelemetryItem[];
   feedback: AdminFeedbackItem[];
+  liveActivity: LiveExtensionActivityItem[];
+  globalLiveTotals: { pages: number; detected: number; blocked: number };
 }> {
   if (!supabase) {
     return {
@@ -547,25 +651,63 @@ export async function fetchTwoWayAdminState(): Promise<{
       history: [],
       syncTelemetry: [],
       feedback: [],
+      liveActivity: [],
+      globalLiveTotals: { pages: 0, detected: 0, blocked: 0 },
     };
   }
-  const [mRes, pRes, wRes, cRes, hRes, sRes, fRes] = await Promise.all([
-    supabase.from("global_movie_blacklist").select("*").order("updated_at", { ascending: false }),
-    supabase.from("global_platform_settings").select("*").order("display_name"),
-    supabase.from("global_website_settings").select("*").order("domain"),
-    supabase.from("global_protection_settings").select("*").eq("id", "default").maybeSingle(),
-    supabase
-      .from("global_update_history")
-      .select("*")
-      .order("version_number", { ascending: false })
-      .limit(25),
-    supabase.from("extension_sync_status").select("*").order("last_synced_at", { ascending: false }),
-    supabase
-      .from("detection_feedback")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(50),
-  ]);
+  const [mRes, pRes, wRes, cRes, hRes, sRes, fRes, liveHistRes, aggAllRes, usersMapRes] =
+    await Promise.all([
+      supabase.from("global_movie_blacklist").select("*").order("updated_at", { ascending: false }),
+      supabase.from("global_platform_settings").select("*").order("display_name"),
+      supabase.from("global_website_settings").select("*").order("domain"),
+      supabase.from("global_protection_settings").select("*").eq("id", "default").maybeSingle(),
+      supabase
+        .from("global_update_history")
+        .select("*")
+        .order("version_number", { ascending: false })
+        .limit(25),
+      supabase.from("extension_sync_status").select("*").order("last_synced_at", { ascending: false }),
+      supabase
+        .from("detection_feedback")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(50),
+      supabase
+        .from("detection_history")
+        .select("id,user_id,domain,mode,item_count,spoiler_count,blocked_count,created_at")
+        .order("created_at", { ascending: false })
+        .limit(25),
+      supabase
+        .from("aggregated_statistics")
+        .select("pages_protected,spoilers_detected,spoilers_blocked"),
+      supabase.from("users").select("id,email"),
+    ]);
+
+  const emailById = new Map<string, string>();
+  for (const u of usersMapRes.data ?? []) {
+    emailById.set(String(u.id), String(u.email));
+  }
+
+  const liveActivity: LiveExtensionActivityItem[] = (liveHistRes.data ?? []).map((r: any) => ({
+    id: String(r.id),
+    user_id: String(r.user_id),
+    user_email: emailById.get(String(r.user_id)) ?? String(r.user_id),
+    domain: String(r.domain),
+    mode: String(r.mode),
+    item_count: Number(r.item_count ?? 0),
+    spoiler_count: Number(r.spoiler_count ?? 0),
+    blocked_count: Number(r.blocked_count ?? 0),
+    created_at: String(r.created_at),
+  }));
+
+  const globalLiveTotals = (aggAllRes.data ?? []).reduce(
+    (acc, r: any) => ({
+      pages: acc.pages + Number(r.pages_protected ?? 0),
+      detected: acc.detected + Number(r.spoilers_detected ?? 0),
+      blocked: acc.blocked + Number(r.spoilers_blocked ?? 0),
+    }),
+    { pages: 0, detected: 0, blocked: 0 }
+  );
 
   return {
     movies: (mRes.data ?? []) as AdminGlobalMovie[],
@@ -575,6 +717,8 @@ export async function fetchTwoWayAdminState(): Promise<{
     history: (hRes.data ?? []) as AdminUpdateHistoryItem[],
     syncTelemetry: (sRes.data ?? []) as AdminSyncTelemetryItem[],
     feedback: (fRes.data ?? []) as AdminFeedbackItem[],
+    liveActivity,
+    globalLiveTotals,
   };
 }
 

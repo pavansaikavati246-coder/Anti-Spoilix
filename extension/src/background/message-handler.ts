@@ -9,6 +9,7 @@ import { resolveTwoWayPolicy } from "../services/policy-resolver";
 import { extractSyncPayload, toggleSiteAllowlist } from "../services/protection.service";
 import { syncRulesFromBackend } from "../services/sync.service";
 import {
+  recordPageProtectedInSupabase,
   submitFeedbackToSupabase,
   syncSettingsToSupabase,
 } from "../services/supabase.service";
@@ -37,10 +38,15 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
     }
 
     case "INCREMENT_PAGE": {
-      return updateProtectionStats((s) => ({
+      const updated = await updateProtectionStats((s) => ({
         ...s,
         pagesProtected: s.pagesProtected + 1,
       }));
+      const [settings, domain] = await Promise.all([loadExtensionSettings(), getActiveTabDomain()]);
+      if (settings.userId) {
+        void recordPageProtectedInSupabase(settings.userId, domain).catch(() => {});
+      }
+      return updated;
     }
 
     case "CHECK_WEBSITE_POLICY": {

@@ -838,23 +838,167 @@ export async function setUserPlatformPreferenceInSupabase(
 export async function setUserWebsitePreferenceInSupabase(
   userId: string,
   domain: string,
-  mode: "protect" | "whitelist" | "block",
+  mode: "protect" | "whitelist" | "block" | "allowlist" | "strict",
   websiteLevelBlock: boolean
 ): Promise<void> {
   const client = getSupabaseClient();
   if (!client || !userId) throw new Error("Sign in required.");
+  const dbMode =
+    mode === "whitelist" || mode === "allowlist"
+      ? "allowlist"
+      : mode === "block" || mode === "strict" || websiteLevelBlock
+        ? "strict"
+        : "protect";
   const { error } = await client
     .from("protected_websites")
     .upsert(
       {
         user_id: userId,
         domain: domain.trim().toLowerCase(),
-        mode,
+        mode: dbMode,
         website_level_block: websiteLevelBlock,
       },
       { onConflict: "user_id,domain" }
     );
   if (error) throw new Error(error.message);
+}
+
+export async function recordPageProtectedInSupabase(
+  userId: string,
+  domain: string
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId) return;
+  const statDate = new Date().toISOString().slice(0, 10);
+
+  const { data: existing } = await client
+    .from("aggregated_statistics")
+    .select("pages_protected,items_analyzed,spoilers_detected,spoilers_blocked")
+    .eq("user_id", userId)
+    .eq("stat_date", statDate)
+    .eq("domain", "_all_")
+    .maybeSingle();
+
+  await Promise.all([
+    client.from("aggregated_statistics").upsert(
+      {
+        user_id: userId,
+        stat_date: statDate,
+        domain: "_all_",
+        pages_protected: Number(existing?.pages_protected ?? 0) + 1,
+        items_analyzed: Number(existing?.items_analyzed ?? 0),
+        spoilers_detected: Number(existing?.spoilers_detected ?? 0),
+        spoilers_blocked: Number(existing?.spoilers_blocked ?? 0),
+      },
+      { onConflict: "user_id,stat_date,domain" }
+    ),
+    client.from("extension_sync_status").upsert(
+      {
+        user_id: userId,
+        extension_version: "2.1.0",
+        client_platform: "chrome_mv3",
+        status: "synced",
+        last_synced_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    ),
+    client
+      .from("users")
+      .update({ last_login_at: new Date().toISOString() })
+      .eq("id", userId),
+  ]);
+  void domain;
+}
+
+export async function recordLiveExtensionScanInSupabase(
+  userId: string,
+  payload: {
+    domain: string;
+    mode: "cloud_ai" | "local_fallback" | "cached";
+    modelVersion: string;
+    itemCount: number;
+    spoilerCount: number;
+    blockedCount: number;
+    latencyMs: number;
+    blockedItems: Array<{
+      fingerprint: string;
+      movieTitle?: string | null;
+      category: string;
+      severity: string;
+      snippet: string;
+      reason: string;
+    }>;
+  }
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId || payload.itemCount <= 0) return;
+
+  const statDate = new Date().toISOString().slice(0, 10);
+  const reqId = `ext_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const [{ data: existing }] = await Promise.all([
+    client
+      .from("aggregated_statistics")
+      .select("pages_protected,items_analyzed,spoilers_detected,spoilers_blocked")
+      .eq("user_id", userId)
+      .eq("stat_date", statDate)
+      .eq("domain", "_all_")
+      .maybeSingle(),
+    client.from("detection_history").insert({
+      user_id: userId,
+      request_id: reqId,
+      domain: (payload.domain || "web").slice(0, 255),
+      model_version: (payload.modelVersion || "calibrated_linear_svm").slice(0, 64),
+      mode: payload.mode,
+      item_count: payload.itemCount,
+      spoiler_count: payload.spoilerCount,
+      blocked_count: payload.blockedCount,
+      latency_ms: Math.max(0, Math.round(payload.latencyMs)),
+    }),
+  ]);
+
+  const tasks: Array<PromiseLike<unknown>> = [
+    client.from("aggregated_statistics").upsert(
+      {
+        user_id: userId,
+        stat_date: statDate,
+        domain: "_all_",
+        pages_protected: Number(existing?.pages_protected ?? 0),
+        items_analyzed: Number(existing?.items_analyzed ?? 0) + payload.itemCount,
+        spoilers_detected: Number(existing?.spoilers_detected ?? 0) + payload.spoilerCount,
+        spoilers_blocked: Number(existing?.spoilers_blocked ?? 0) + payload.blockedCount,
+      },
+      { onConflict: "user_id,stat_date,domain" }
+    ),
+    client.from("extension_sync_status").upsert(
+      {
+        user_id: userId,
+        extension_version: "2.1.0",
+        client_platform: "chrome_mv3",
+        status: "synced",
+        last_synced_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    ),
+  ];
+
+  if (payload.blockedItems.length > 0) {
+    const rows = payload.blockedItems.slice(0, 5).map((item) => ({
+      user_id: userId,
+      movie: item.movieTitle ? item.movieTitle.slice(0, 300) : null,
+      title: (item.movieTitle || payload.domain || "Detected Spoiler").slice(0, 300),
+      keyword: item.movieTitle ? item.movieTitle.slice(0, 200) : null,
+      content_snippet: item.snippet.slice(0, 400),
+      text_fingerprint: item.fingerprint.slice(0, 128),
+      category: item.category || "plot_twist",
+      severity: item.severity || "potential_spoiler",
+      source_domain: (payload.domain || "web").slice(0, 255),
+      is_blocked: true,
+    }));
+    tasks.push(client.from("spoilers").insert(rows));
+  }
+
+  await Promise.all(tasks);
 }
 
 export async function submitFeedbackToSupabase(
