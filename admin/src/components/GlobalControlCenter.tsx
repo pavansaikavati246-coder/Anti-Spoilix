@@ -326,11 +326,14 @@ export const GlobalControlCenter: React.FC<Props> = ({
                 onChange={(e) => setContentType(e.target.value as AdminGlobalMovie["content_type"])}
                 className="rounded-xl border border-[#303451] bg-[#0B1020] px-3 py-2 text-white"
               >
-                <option value="movie">Movie</option>
-                <option value="upcoming">Upcoming</option>
-                <option value="series">Series</option>
+                <option value="movie">Movie / Film</option>
+                <option value="web_series">Web Series</option>
+                <option value="series">TV Series</option>
+                <option value="short_film">Short Film</option>
+                <option value="shorts">Shorts / Reels</option>
                 <option value="anime">Anime</option>
-                <option value="book">Book</option>
+                <option value="upcoming">Upcoming Release</option>
+                <option value="book">Book / Manga</option>
               </select>
               <input
                 type="number"
@@ -511,13 +514,18 @@ export const GlobalControlCenter: React.FC<Props> = ({
                         onClick={() =>
                           void updateGlobalMovieFlags(m.id, { is_active: !m.is_active }).then(onRefresh)
                         }
+                        title={
+                          m.is_active
+                            ? "Currently blocking for ALL users globally. Click to pause global block."
+                            : "Global rule paused. Click to block for ALL users."
+                        }
                         className={`rounded-lg px-2.5 py-1 font-bold ${
                           m.is_active
                             ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-slate-700 text-slate-300"
+                            : "bg-amber-500/20 text-amber-300"
                         }`}
                       >
-                        {m.is_active ? "Active" : "Inactive"}
+                        {m.is_active ? "ACTIVE (All Users Blocked)" : "PAUSED (Global Rule Off)"}
                       </button>
                       <button
                         type="button"

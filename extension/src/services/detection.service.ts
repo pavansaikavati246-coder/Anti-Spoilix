@@ -175,7 +175,8 @@ export async function analyzeBatchWithFallback(
         confidence: decision.confidence,
         category: decision.category,
       },
-      effectiveBundle
+      effectiveBundle,
+      { pageTitle: payload.pageTitle, pageUrl: payload.pageUrl }
     );
 
     if (policy.effective_protection) {

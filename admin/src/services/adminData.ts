@@ -157,7 +157,15 @@ export interface AdminGlobalMovie {
   language: string;
   release_year: number | null;
   release_date: string | null;
-  content_type: "movie" | "series" | "anime" | "book" | "upcoming";
+  content_type:
+    | "movie"
+    | "series"
+    | "web_series"
+    | "short_film"
+    | "shorts"
+    | "anime"
+    | "book"
+    | "upcoming";
   protection_mode: "spoiler_only" | "complete_movie_protection";
   is_mandatory: boolean;
   is_active: boolean;

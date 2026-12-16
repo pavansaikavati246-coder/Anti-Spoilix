@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from "@supabase/supabase-js";
 import type {
+  ContentKind,
   CustomKeywordRule,
   GlobalMovieRecord,
   GlobalPlatformSetting,
@@ -760,6 +761,7 @@ export async function addUserMovieInSupabase(
     title: string;
     language: string;
     release_year?: number | null;
+    content_type?: ContentKind;
     alternative_titles?: string[];
     regional_titles?: string[];
     character_names?: string[];
@@ -775,6 +777,7 @@ export async function addUserMovieInSupabase(
     title: payload.title.trim(),
     language: payload.language.trim() || "English",
     release_year: payload.release_year ?? null,
+    content_type: payload.content_type ?? "movie",
     alternative_titles: payload.alternative_titles ?? [],
     regional_titles: payload.regional_titles ?? [],
     character_names: payload.character_names ?? [],

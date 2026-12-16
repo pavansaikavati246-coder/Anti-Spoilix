@@ -30,6 +30,16 @@ export type PlatformKey =
 
 export type ProtectionScope = "movie_based" | "website_block" | "both";
 
+export type ContentKind =
+  | "movie"
+  | "series"
+  | "web_series"
+  | "short_film"
+  | "shorts"
+  | "anime"
+  | "book"
+  | "upcoming";
+
 export interface GlobalMovieRecord {
   id: string;
   title: string;
@@ -43,7 +53,7 @@ export interface GlobalMovieRecord {
   language: string;
   release_year?: number | null;
   release_date?: string | null;
-  content_type: "movie" | "series" | "anime" | "book" | "upcoming";
+  content_type: ContentKind;
   protection_mode: MovieProtectionMode;
   is_mandatory: boolean;
   is_active: boolean;
@@ -64,6 +74,7 @@ export interface UserMovieRecord {
   character_names: string[];
   language: string;
   release_year?: number | null;
+  content_type?: ContentKind;
   protection_mode: MovieProtectionMode;
   is_active: boolean;
   created_at?: string;
@@ -108,7 +119,7 @@ export interface UserWebsitePreference {
   id?: string;
   user_id?: string;
   domain: string;
-  mode: "protect" | "whitelist" | "block";
+  mode: "protect" | "whitelist" | "block" | "allowlist" | "strict";
   website_level_block: boolean;
 }
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type {
+  ContentKind,
   ExtensionSyncState,
   MovieProtectionMode,
   SensitivityLevel,
@@ -48,6 +49,7 @@ import {
   removeWatchlistFromSupabase,
   searchCatalogInSupabase,
   setUserPlatformPreferenceInSupabase,
+  setUserWebsitePreferenceInSupabase,
   subscribeToUserRealtime,
   supabaseSignIn,
   supabaseSignOut,
@@ -99,7 +101,8 @@ export const Popup: React.FC = () => {
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [movieTitle, setMovieTitle] = useState("");
   const [movieLang, setMovieLang] = useState("English");
-  const [movieMode, setMovieMode] = useState<MovieProtectionMode>("spoiler_only");
+  const [movieType, setMovieType] = useState<ContentKind>("movie");
+  const [movieMode, setMovieMode] = useState<MovieProtectionMode>("complete_movie_protection");
   const [movieMsg, setMovieMsg] = useState<string | null>(null);
   const [cloudStats, setCloudStats] = useState<{
     spoilers_detected: number;
@@ -624,6 +627,7 @@ export const Popup: React.FC = () => {
                     await addUserMovieInSupabase(settings.userId, {
                       title: movieTitle.trim(),
                       language: movieLang,
+                      content_type: movieType,
                       protection_mode: movieMode,
                     });
                     setMovieTitle("");
@@ -653,9 +657,22 @@ export const Popup: React.FC = () => {
                 />
                 <div className="flex gap-1.5">
                   <select
+                    value={movieType}
+                    onChange={(e) => setMovieType(e.target.value as ContentKind)}
+                    className="w-1/3 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
+                  >
+                    <option value="movie">Movie</option>
+                    <option value="web_series">Web Series</option>
+                    <option value="series">TV Series</option>
+                    <option value="short_film">Short Film</option>
+                    <option value="shorts">Shorts</option>
+                    <option value="anime">Anime</option>
+                    <option value="upcoming">Upcoming</option>
+                  </select>
+                  <select
                     value={movieLang}
                     onChange={(e) => setMovieLang(e.target.value)}
-                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
+                    className="w-1/3 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
                   >
                     {["English", "Telugu", "Hindi", "Tamil", "Malayalam", "Korean", "Other"].map(
                       (l) => (
@@ -668,10 +685,10 @@ export const Popup: React.FC = () => {
                   <select
                     value={movieMode}
                     onChange={(e) => setMovieMode(e.target.value as MovieProtectionMode)}
-                    className="w-1/2 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
+                    className="w-1/3 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
                   >
+                    <option value="complete_movie_protection">COMPLETE BLOCK</option>
                     <option value="spoiler_only">SPOILER-ONLY</option>
-                    <option value="complete_movie_protection">COMPLETE PROTECTION</option>
                   </select>
                 </div>
                 <div className="flex items-center justify-between">
@@ -799,6 +816,55 @@ export const Popup: React.FC = () => {
                       ) : (
                         <span className="font-bold">{personalOn ? "ON" : "OFF"}</span>
                       )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Movie Sites Quick Controls (MovieRulz, iBomma, Wikipedia, etc.) */}
+            <div className="space-y-1.5 rounded-2xl border border-[#303451] bg-[#151A2E]/75 p-3">
+              <div className="text-xs font-bold text-slate-200">
+                Movie Websites (Wiki / MovieRulz / iBomma)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalWebsites.map((gw) => {
+                  const pw = (snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).personalWebsitePrefs.find(
+                    (w) => w.domain.toLowerCase().includes(gw.domain.toLowerCase())
+                  );
+                  const mandatory =
+                    (snapshot.policyBundle ?? DEFAULT_POLICY_BUNDLE).globalSettings
+                      .mandatory_block_configured_sites || gw.is_mandatory;
+                  const blockOn =
+                    mandatory && gw.default_blocking_enabled
+                      ? true
+                      : pw
+                      ? pw.website_level_block || pw.mode === "strict" || pw.mode === "block"
+                      : gw.default_blocking_enabled;
+                  return (
+                    <button
+                      key={gw.id}
+                      type="button"
+                      disabled={(mandatory && gw.default_blocking_enabled) || !settings.userId}
+                      onClick={async () => {
+                        if (!settings.userId) return;
+                        await setUserWebsitePreferenceInSupabase(
+                          settings.userId,
+                          gw.domain,
+                          !blockOn ? "strict" : "protect",
+                          !blockOn
+                        );
+                        await sendAction("SYNC_SETTINGS");
+                        await refresh();
+                      }}
+                      className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[11px] ${
+                        blockOn
+                          ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          : "border-[#303451] bg-[#0B1020] text-slate-300"
+                      }`}
+                    >
+                      <span className="truncate">{gw.domain}</span>
+                      <span className="font-bold">{blockOn ? "BLOCK" : "FILTER"}</span>
                     </button>
                   );
                 })}

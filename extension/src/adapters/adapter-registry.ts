@@ -3,6 +3,7 @@ import { ArticleAdapter } from "./article.adapter";
 import { GenericAdapter } from "./generic.adapter";
 import { InstagramAdapter } from "./instagram.adapter";
 import { MessagingAdapter } from "./messaging.adapter";
+import { MoviePortalAdapter } from "./movie-portal.adapter";
 import { RedditAdapter } from "./reddit.adapter";
 import { SocialAdapter } from "./social.adapter";
 import { YouTubeAdapter } from "./youtube.adapter";
@@ -14,6 +15,7 @@ const ADAPTERS: SiteAdapter[] = [
   new MessagingAdapter(),
   new SocialAdapter(),
   new ArticleAdapter(),
+  new MoviePortalAdapter(),
   new GenericAdapter(),
 ];
 

@@ -5,6 +5,7 @@ import type {
   MovieProtectionMode,
   TwoWayPolicyBundle,
 } from "@anti-spoilix/shared";
+import { isMovieOrWikiPortalHost } from "../adapters/movie-portal.adapter";
 import { hasMovieContextCue, identifyMovieInText, normalizeForMatch } from "./movie-identifier";
 
 export function mapFourTierSeverity(mlSeverity: string, confidence: number): FourTierSeverity {
@@ -17,10 +18,16 @@ export function mapFourTierSeverity(mlSeverity: string, confidence: number): Fou
   return confidence >= 0.78 ? "heavy_spoiler" : "mild_spoiler";
 }
 
-export function isRelevantMovieContent(text: string): boolean {
+export function isRelevantMovieContent(text: string, portalContext = false): boolean {
+  if (portalContext) return true;
   if (hasMovieContextCue(text)) return true;
   const norm = normalizeForMatch(text);
-  return norm.includes("http") || norm.split(" ").filter(Boolean).length >= 4;
+  return norm.includes("http") || norm.split(" ").filter(Boolean).length >= 3;
+}
+
+export interface PageContextHints {
+  pageTitle?: string;
+  pageUrl?: string;
 }
 
 export function resolvePlatformKey(
@@ -49,7 +56,8 @@ export function resolveTwoWayPolicy(
   text: string,
   domain: string,
   mlPrediction: MlPredictionInput,
-  bundle: TwoWayPolicyBundle
+  bundle: TwoWayPolicyBundle,
+  pageHints?: PageContextHints
 ): EffectivePolicyResult {
   const gs = bundle.globalSettings;
   const globalVersion = Number(gs.global_version || 1);
@@ -133,7 +141,18 @@ export function resolveTwoWayPolicy(
   }
 
   // 3. Movie Identification across Global + Personal Movie Blacklists
-  const movieMatch = identifyMovieInText(text, bundle.globalMovies, bundle.personalMovies);
+  // Treat movie directories (MovieRulz, iBomma, Indian4Movies, Wikipedia, IMDb, OTTs) as movie context
+  const isPortal = Boolean(gw) || isMovieOrWikiPortalHost(domain);
+  let movieMatch = identifyMovieInText(text, bundle.globalMovies, bundle.personalMovies, isPortal);
+  // If user is inside a dedicated movie page (e.g. Wikipedia / MovieRulz article for a protected title),
+  // match paragraph blocks against pageTitle / pageUrl too!
+  if (!movieMatch.matched && isPortal && (pageHints?.pageTitle || pageHints?.pageUrl)) {
+    const pageDescriptor = `${pageHints.pageTitle ?? ""} ${pageHints.pageUrl ?? ""}`.trim();
+    const pageMatch = identifyMovieInText(pageDescriptor, bundle.globalMovies, bundle.personalMovies, true);
+    if (pageMatch.matched) {
+      movieMatch = pageMatch;
+    }
+  }
   const gm = movieMatch.globalMovie;
   const pm = movieMatch.personalMovie;
   const globalMovieProtected = Boolean(gm);
@@ -207,7 +226,7 @@ export function resolveTwoWayPolicy(
         : "personal";
 
     if (effectiveMode === "complete_movie_protection") {
-      if (isRelevantMovieContent(text)) {
+      if (isRelevantMovieContent(text, isPortal)) {
         const action =
           fourTier === "heavy_spoiler" || fourTier === "critical_spoiler" || mandatoryLocked
             ? "hide"

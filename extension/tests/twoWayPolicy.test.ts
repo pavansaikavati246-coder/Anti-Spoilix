@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TwoWayPolicyBundle } from "@anti-spoilix/shared";
 import { InstagramAdapter } from "../src/adapters/instagram.adapter";
 import { isPrivateMessagingHost } from "../src/adapters/messaging.adapter";
+import { MoviePortalAdapter } from "../src/adapters/movie-portal.adapter";
 import { identifyMovieInText } from "../src/services/movie-identifier";
 import { resolveTwoWayPolicy } from "../src/services/policy-resolver";
 
@@ -161,5 +162,50 @@ describe("Two-Way Policy Resolution & Movie Identification", () => {
     expect(isPrivateMessagingHost("web.whatsapp.com")).toBe(true);
     expect(isPrivateMessagingHost("discord.com")).toBe(true);
     expect(isPrivateMessagingHost("instagram.com")).toBe(false);
+  });
+
+  it("blocks short-title movie cards on MovieRulz & Wikipedia articles in complete_movie_protection", () => {
+    const b = makeBundle();
+    b.personalMovies.push({
+      id: "pm-bhogi",
+      user_id: "u1",
+      title: "Bhogi",
+      alternative_titles: ["BHOGI (2026)"],
+      regional_titles: [],
+      character_names: [],
+      language: "Telugu",
+      content_type: "movie",
+      protection_mode: "complete_movie_protection",
+      is_active: true,
+    });
+
+    const portal = new MoviePortalAdapter();
+    expect(portal.matches("5movierulz.example")).toBe(true);
+    expect(portal.matches("en.wikipedia.org")).toBe(true);
+
+    // Card with only "Bhogi (2026)" on MovieRulz
+    const mrRes = resolveTwoWayPolicy(
+      "Bhogi (2026)",
+      "5movierulz.example",
+      { severity: "non_spoiler", confidence: 0.05 },
+      b
+    );
+    expect(mrRes.effective_protection).toBe(true);
+    expect(mrRes.movie_title).toBe("Bhogi");
+    expect(mrRes.protection_mode).toBe("complete_movie_protection");
+
+    // Paragraph inside Wikipedia article for Bhogi where pageTitle identifies the movie
+    const wikiRes = resolveTwoWayPolicy(
+      "Principal photography took place in Hyderabad across sixty working days.",
+      "en.wikipedia.org",
+      { severity: "non_spoiler", confidence: 0.05 },
+      b,
+      {
+        pageTitle: "Bhogi (2026 film) - Wikipedia",
+        pageUrl: "https://en.wikipedia.org/wiki/Bhogi_(film)",
+      }
+    );
+    expect(wikiRes.effective_protection).toBe(true);
+    expect(wikiRes.movie_title).toBe("Bhogi");
   });
 });

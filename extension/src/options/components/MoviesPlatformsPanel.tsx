@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type {
+  ContentKind,
   ExtensionSyncState,
   MovieProtectionMode,
   TwoWayPolicyBundle,
@@ -58,6 +59,7 @@ export const MoviesPlatformsPanel: React.FC<Props> = ({
 }) => {
   const [title, setTitle] = useState("");
   const [language, setLanguage] = useState("English");
+  const [contentType, setContentType] = useState<ContentKind>("movie");
   const [releaseYear, setReleaseYear] = useState("");
   const [altTitles, setAltTitles] = useState("");
   const [regionalTitles, setRegionalTitles] = useState("");
@@ -90,6 +92,7 @@ export const MoviesPlatformsPanel: React.FC<Props> = ({
         title: title.trim(),
         language,
         release_year: releaseYear ? Number(releaseYear) : null,
+        content_type: contentType,
         alternative_titles: splitList(altTitles),
         regional_titles: splitList(regionalTitles),
         character_names: splitList(characterNames),
@@ -155,15 +158,29 @@ export const MoviesPlatformsPanel: React.FC<Props> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <input
             type="text"
             required
-            placeholder="Movie / Series Title"
+            placeholder="Title (Movie / Series / Anime / Short)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="rounded-xl border border-[#303451] bg-[#151A2E] px-3 py-2 text-sm text-white"
           />
+          <select
+            value={contentType}
+            onChange={(e) => setContentType(e.target.value as ContentKind)}
+            className="rounded-xl border border-[#303451] bg-[#151A2E] px-3 py-2 text-sm text-white"
+          >
+            <option value="movie">Movie / Film</option>
+            <option value="web_series">Web Series</option>
+            <option value="series">TV Series</option>
+            <option value="short_film">Short Film</option>
+            <option value="shorts">Shorts / Reels</option>
+            <option value="anime">Anime</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="book">Book / Manga</option>
+          </select>
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value)}

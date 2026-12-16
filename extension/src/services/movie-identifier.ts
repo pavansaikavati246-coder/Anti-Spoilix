@@ -93,7 +93,8 @@ function matchTermInText(
   term: string,
   normText: string,
   foldedText: string,
-  rawText: string
+  rawText: string,
+  forceMovieContext = false
 ): boolean {
   const normTerm = normalizeForMatch(term);
   if (!normTerm) return false;
@@ -110,7 +111,7 @@ function matchTermInText(
   }
 
   if (exactHit) {
-    if (shortSingle) {
+    if (shortSingle && !forceMovieContext) {
       return hasMovieContextCue(rawText, normText);
     }
     return true;
@@ -137,7 +138,8 @@ function scanMovieRecord(
   movie: Partial<GlobalMovieRecord> & { title: string },
   normText: string,
   foldedText: string,
-  rawText: string
+  rawText: string,
+  forceMovieContext = false
 ): CandidateHit | null {
   const candidates: Array<{ term: string; matchType: MovieIdentificationMatch["matchType"]; confidence: number }> = [];
 
@@ -166,10 +168,11 @@ function scanMovieRecord(
   }
 
   for (const candidate of candidates) {
-    if (matchTermInText(candidate.term, normText, foldedText, rawText)) {
+    if (matchTermInText(candidate.term, normText, foldedText, rawText, forceMovieContext)) {
       if (
         candidate.matchType === "character_name" &&
         normalizeForMatch(candidate.term).length < 6 &&
+        !forceMovieContext &&
         !hasMovieContextCue(rawText, normText)
       ) {
         continue;
@@ -187,7 +190,8 @@ function scanMovieRecord(
 export function identifyMovieInText(
   rawText: string,
   globalMovies: GlobalMovieRecord[],
-  personalMovies: UserMovieRecord[]
+  personalMovies: UserMovieRecord[],
+  forceMovieContext = false
 ): MovieIdentificationMatch {
   const normText = normalizeForMatch(rawText);
   const foldedText = foldTransliteration(rawText);
@@ -210,7 +214,7 @@ export function identifyMovieInText(
   let globalHit: CandidateHit | null = null;
   for (const gm of globalMovies) {
     if (gm.is_archived || !gm.is_active) continue;
-    const hit = scanMovieRecord(gm, normText, foldedText, rawText);
+    const hit = scanMovieRecord(gm, normText, foldedText, rawText, forceMovieContext);
     if (hit) {
       matchedGlobal = gm;
       globalHit = hit;
@@ -222,7 +226,7 @@ export function identifyMovieInText(
   let personalHit: CandidateHit | null = null;
   for (const pm of personalMovies) {
     if (!pm.is_active) continue;
-    const hit = scanMovieRecord(pm, normText, foldedText, rawText);
+    const hit = scanMovieRecord(pm, normText, foldedText, rawText, forceMovieContext);
     if (hit) {
       matchedPersonal = pm;
       personalHit = hit;

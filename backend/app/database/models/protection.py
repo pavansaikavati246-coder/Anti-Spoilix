@@ -100,6 +100,7 @@ class UserMovieBlacklist(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     character_names: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     language: Mapped[str] = mapped_column(String(64), default="English", nullable=False)
     release_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_type: Mapped[str] = mapped_column(String(32), default="movie", nullable=False)
     protection_mode: Mapped[str] = mapped_column(String(32), default="spoiler_only", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

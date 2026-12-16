@@ -50,7 +50,8 @@ export class ElementDetector {
       const combined = visualText && !rawText.includes(visualText.slice(0, 24))
         ? `${rawText} ${visualText}`.trim()
         : rawText || visualText;
-      if (combined.length < Math.min(minLength, 12)) continue;
+      const effectiveMin = adapter.name === "movie_portal" ? 3 : Math.min(minLength, 12);
+      if (combined.length < effectiveMin) continue;
 
       const clipped = combined.slice(0, 2200);
       const id = this.register(el);
