@@ -4,12 +4,10 @@ import pathlib
 import socketserver
 import tempfile
 import threading
-import time
 import uuid
 
 from playwright.sync_api import sync_playwright
 
-CHROME_PATH = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 EXT_DIST = str(pathlib.Path(__file__).resolve().parents[1] / "dist")
 
 TEST_HTML = """<!doctype html>

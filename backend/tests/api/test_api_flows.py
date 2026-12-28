@@ -102,6 +102,32 @@ async def test_full_user_lifecycle_catalog_watchlist_detection_analytics(client)
     )
     assert fb.status_code == 201
 
+    # 5b. Computer Vision /analyze-image endpoint (safe character photo vs spoiler caption + base64)
+    img_safe = await client.post(
+        "/api/v1/detection/analyze-image",
+        headers=headers,
+        json={
+            "domain": "instagram.com",
+            "alt_text": "Portrait of actor on film set",
+            "caption_text": "Beautiful lighting and cinematography",
+        },
+    )
+    assert img_safe.status_code == 200
+    assert img_safe.json()["is_spoiler"] is False
+
+    img_spoiler = await client.post(
+        "/api/v1/detection/analyze-image",
+        headers=headers,
+        json={
+            "domain": "youtube.com",
+            "alt_text": "Thumbnail showing villain dies in Season 2 Episode 9 climax ending!",
+            "image_base64": "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+        },
+    )
+    assert img_spoiler.status_code == 200
+    assert img_spoiler.json()["is_spoiler"] is True
+    assert img_spoiler.json()["protection_level"] in {"MILD", "MODERATE", "HEAVY"}
+
     # 6. Dynamic Suggestions & Public Stats
     sugg = await client.get("/api/v1/catalog/suggestions", headers=headers)
     assert sugg.status_code == 200
