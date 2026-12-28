@@ -11,10 +11,10 @@ def evaluate_candidates(
     val_df: pd.DataFrame,
     max_features: int = 5000,
     random_state: int = 42,
-) -> Tuple[str, Pipeline, Dict[str, Dict[str, object]]]:
+) -> Tuple[str, Pipeline, Dict[str, Dict[str, float]]]:
     """Fit all candidate models strictly on train_df and select best on val_df F1."""
     candidates = build_candidate_pipelines(max_features=max_features, random_state=random_state)
-    results: Dict[str, Dict[str, object]] = {}
+    results: Dict[str, Dict[str, float]] = {}
     best_name = ""
     best_pipeline: Pipeline | None = None
     best_f1 = -1.0
@@ -26,7 +26,7 @@ def evaluate_candidates(
 
     for name, pipe in candidates.items():
         pipe.fit(X_train, y_train)
-        preds = pipe.predict(X_val).tolist()
+        preds = [str(p) for p in pipe.predict(X_val)]
         metrics = compute_classification_metrics(y_val, preds)
         results[name] = metrics
         if float(metrics["f1_score"]) > best_f1:

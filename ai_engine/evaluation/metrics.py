@@ -11,7 +11,7 @@ from sklearn.metrics import (
 LABELS = ["non_spoiler", "potential_spoiler", "major_spoiler"]
 
 
-def compute_classification_metrics(y_true: List[str], y_pred: List[str]) -> Dict[str, object]:
+def compute_classification_metrics(y_true: List[str], y_pred: List[str]) -> Dict[str, float]:
     """Compute multi-class and binary spoiler detection metrics without leakage."""
     acc = float(accuracy_score(y_true, y_pred))
     prec = float(precision_score(y_true, y_pred, average="weighted", zero_division=0))

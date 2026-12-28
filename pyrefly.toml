@@ -1,0 +1,19 @@
+python-interpreter-path = ".venv/Scripts/python.exe"
+python-version = "3.13"
+
+site-package-path = [
+  ".venv/Lib/site-packages"
+]
+
+search-path = [
+  ".",
+  "backend",
+  "extension/tests"
+]
+
+project-excludes = [
+  "**/node_modules/**",
+  "**/.venv/**",
+  "**/dist/**",
+  "**/.git/**"
+]

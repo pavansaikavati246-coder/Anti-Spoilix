@@ -57,13 +57,13 @@ async def _insert_ignore_duplicates(db: AsyncSession, rows: List[Dict[str, Any]]
                 index_elements=["text_fingerprint"]
             )
             res = await db.execute(stmt)
-            inserted += res.rowcount or 0
+            inserted += int(getattr(res, "rowcount", 0) or 0)
         elif dialect == "sqlite":
             stmt = sqlite_insert(SpoilerDatasetSample).values(chunk).on_conflict_do_nothing(
                 index_elements=["text_fingerprint"]
             )
             res = await db.execute(stmt)
-            inserted += res.rowcount or 0
+            inserted += int(getattr(res, "rowcount", 0) or 0)
         else:
             for r in chunk:
                 exists = await db.scalar(

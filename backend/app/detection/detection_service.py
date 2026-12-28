@@ -1,6 +1,6 @@
 from datetime import date
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TypedDict
 import uuid
 
 from fastapi import BackgroundTasks, HTTPException, status
@@ -29,6 +29,13 @@ from app.schemas.detection import (
 )
 
 
+class _NormalizedItem(TypedDict):
+    element_id: str
+    fingerprint: str
+    text: str
+    context_title: Optional[str]
+
+
 async def analyze_batch(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -39,7 +46,7 @@ async def analyze_batch(
     request_id = f"req_{uuid.uuid4().hex[:16]}"
     user_ctx = await build_user_protection_context(db, user_id)
 
-    normalized_items = []
+    normalized_items: List[_NormalizedItem] = []
     for item in payload.items:
         fp = item.fingerprint or compute_fingerprint(item.text)
         normalized_items.append(
@@ -52,7 +59,7 @@ async def analyze_batch(
         )
 
     try:
-        model_version, mode, pred_map, _ = await classify_with_cache(normalized_items)
+        model_version, mode, pred_map, _ = await classify_with_cache([dict(x) for x in normalized_items])
     except Exception as exc:
         metrics_store.record_inference_error()
         raise HTTPException(

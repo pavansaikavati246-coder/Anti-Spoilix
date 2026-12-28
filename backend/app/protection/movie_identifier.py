@@ -171,8 +171,14 @@ def identify_movie_in_text(
     else:
         source = "personal"
 
-    best_hit = g_hit or p_hit
-    best_movie = matched_global or matched_personal
+    if matched_global is not None and g_hit is not None:
+        best_hit = g_hit
+        best_movie = matched_global
+    else:
+        assert matched_personal is not None and p_hit is not None
+        best_hit = p_hit
+        best_movie = matched_personal
+
     return {
         "matched": True,
         "movie_id": str(best_movie.get("id") or ""),

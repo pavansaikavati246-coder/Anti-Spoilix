@@ -80,8 +80,10 @@ async def analyze_image_spoiler(
     visual_cues: List[str] = []
     if payload.image_base64:
         try:
+            import importlib
+
             raw = base64.b64decode(payload.image_base64.split(",")[-1], validate=True)
-            from PIL import Image
+            Image = importlib.import_module("PIL.Image")
             import numpy as np
 
             img = Image.open(io.BytesIO(raw)).convert("L").resize((64, 64))

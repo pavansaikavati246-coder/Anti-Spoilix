@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from typing import Any, Dict
 import joblib
 
 from ai_engine.evaluation.calibration import compute_brier_multiclass
@@ -33,7 +34,7 @@ def run_training(config: TrainingConfig | None = None, include_env_db: bool = Tr
     # Evaluate selected model once on held-out test set
     X_test = test_df["text"].tolist()
     y_test = test_df["label"].tolist()
-    y_pred = best_pipe.predict(X_test).tolist()
+    y_pred = [str(p) for p in best_pipe.predict(X_test)]
     test_metrics = compute_classification_metrics(y_test, y_pred)
     cm = build_confusion_matrix(y_test, y_pred)
 
@@ -50,7 +51,7 @@ def run_training(config: TrainingConfig | None = None, include_env_db: bool = Tr
     artifact_path = cfg.models_dir / artifact_filename
     joblib.dump(best_pipe, artifact_path)
 
-    manifest = {
+    manifest: Dict[str, Any] = {
         "model_version": cfg.model_version,
         "selected_algorithm": best_name,
         "artifact_file": artifact_filename,

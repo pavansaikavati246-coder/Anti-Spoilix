@@ -1,10 +1,11 @@
 from datetime import date
+from typing import Any, Dict, List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models.catalog import ContentCatalog, Episode, Season
 
-DEFAULT_SEED_CATALOG = [
+DEFAULT_SEED_CATALOG: List[Dict[str, Any]] = [
     {
         "tmdb_id": 1396,
         "media_type": "tv",

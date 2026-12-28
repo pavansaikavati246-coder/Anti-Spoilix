@@ -1,5 +1,5 @@
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 SEASON_EP_RE = re.compile(
     r"(?:\b(?:s(?:eason)?\s*(\d{1,2})\s*(?:e(?:p(?:isode)?)?\s*(\d{1,3}))?|ep(?:isode)?\s*(\d{1,3}))\b|"
@@ -42,7 +42,7 @@ def extract_entities(text: str) -> List[str]:
     return entities[:12]
 
 
-def analyze_entity_density(text: str) -> Dict[str, object]:
+def analyze_entity_density(text: str) -> Dict[str, Any]:
     entities = extract_entities(text)
     season, episode = extract_season_episode(text)
     return {

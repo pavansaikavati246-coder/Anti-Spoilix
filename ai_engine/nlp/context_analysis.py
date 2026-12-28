@@ -1,20 +1,22 @@
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from ai_engine.nlp.entity_extraction import analyze_entity_density
 from ai_engine.nlp.narrative_features import extract_narrative_features
 from ai_engine.preprocessing.sentence_processor import split_sentences
 
 
-def analyze_context(text: str, context_title: str | None = None) -> Dict[str, object]:
+def analyze_context(text: str, context_title: str | None = None) -> Dict[str, Any]:
     """Analyze multi-sentence narrative context and entity references."""
     sentences: List[str] = split_sentences(text)
     entity_info = analyze_entity_density(text)
+    entities: List[str] = list(entity_info.get("entities") or [])
     narrative = extract_narrative_features(text)
 
     if context_title and context_title.strip():
         title_clean = context_title.strip()
-        if title_clean not in entity_info["entities"]:
-            entity_info["entities"] = [title_clean, *entity_info["entities"]][:12]
+        if title_clean not in entities:
+            entities = [title_clean, *entities][:12]
+        entity_info["entities"] = entities
 
     # Surrounding sentence escalation: if multiple sentences carry narrative cues
     sentence_cue_hits = sum(
