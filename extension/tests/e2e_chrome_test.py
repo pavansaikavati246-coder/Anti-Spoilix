@@ -143,16 +143,16 @@ def main() -> None:
                     const btns = Array.from(host.shadowRoot.querySelectorAll('button'));
                     btns.find(b => b.textContent === 'Reveal Anyway' || b.textContent === 'Reveal Spoiler').click();
                 }""")
-                blur_after_reveal = page.eval_on_selector(
-                    "#future-s3 .anti-spoilix-blur-target", "el => el.style.filter"
+                state_after_reveal = page.eval_on_selector(
+                    "#future-s3", "el => el.dataset.spoilixProtected"
                 )
-                assert blur_after_reveal == "none", f"Expected unblurred after Reveal, got {blur_after_reveal}"
+                assert state_after_reveal == "revealed", f"Expected revealed after Reveal, got {state_after_reveal}"
 
                 page.click("#future-s3 .anti-spoilix-rehide-chip")
-                blur_after_rehide = page.eval_on_selector(
-                    "#future-s3 .anti-spoilix-blur-target", "el => el.style.filter"
+                state_after_rehide = page.eval_on_selector(
+                    "#future-s3", "el => el.dataset.spoilixProtected"
                 )
-                assert "blur(" in blur_after_rehide, f"Expected re-blurred after Keep Hidden, got {blur_after_rehide}"
+                assert state_after_rehide == "1", f"Expected re-protected after Keep Hidden, got {state_after_rehide}"
 
                 # 5. Refresh popup & verify live counters incremented
                 popup.reload(wait_until="networkidle")

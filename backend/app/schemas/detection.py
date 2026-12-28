@@ -66,3 +66,22 @@ class DetectionHistoryEntrySchema(BaseModel):
     reason: str
     matched_title: Optional[str] = None
     created_at: datetime
+
+
+class ImageAnalysisRequestSchema(BaseModel):
+    domain: str = Field(..., min_length=1, max_length=255)
+    image_url: Optional[str] = Field(default=None, max_length=1024)
+    alt_text: Optional[str] = Field(default=None, max_length=1000)
+    caption_text: Optional[str] = Field(default=None, max_length=2000)
+    page_title: Optional[str] = Field(default=None, max_length=300)
+    image_base64: Optional[str] = Field(default=None, max_length=500000)
+
+
+class ImageAnalysisResponseSchema(BaseModel):
+    is_spoiler: bool
+    protection_level: Literal["MILD", "MODERATE", "HEAVY"]
+    severity: Literal["non_spoiler", "potential_spoiler", "major_spoiler"]
+    confidence: float
+    detected_entities: List[str] = []
+    visual_cues: List[str] = []
+    reason: str

@@ -431,20 +431,32 @@ export const MoviesPlatformsPanel: React.FC<Props> = ({
                   type="button"
                   disabled={lockedOff || gp.is_mandatory}
                   onClick={async () => {
-                    if (!userId) {
-                      onNotify("Sign in required to save platform preferences.");
-                      return;
+                    const msgRes =
+                      typeof chrome !== "undefined" && chrome.runtime?.sendMessage
+                        ? await new Promise<{ error?: string }>((resolve) => {
+                            chrome.runtime.sendMessage(
+                              {
+                                type: "SET_PLATFORM_ENABLED",
+                                payload: { platformKey: gp.platform_key, enabled: !personalOn },
+                              },
+                              (res) => resolve(res ?? {})
+                            );
+                          })
+                        : {};
+                    if (msgRes?.error) {
+                      onNotify(msgRes.error);
+                    } else if (userId) {
+                      try {
+                        await setUserPlatformPreferenceInSupabase(
+                          userId,
+                          gp.platform_key,
+                          !personalOn
+                        );
+                      } catch {
+                        // Saved in local policy bundle
+                      }
                     }
-                    try {
-                      await setUserPlatformPreferenceInSupabase(
-                        userId,
-                        gp.platform_key,
-                        !personalOn
-                      );
-                      await onRefresh();
-                    } catch (err) {
-                      onNotify(err instanceof Error ? err.message : "Action blocked by global policy.");
-                    }
+                    await onRefresh();
                   }}
                   className={`rounded-lg px-2.5 py-1 font-bold ${
                     lockedOff || gp.is_mandatory

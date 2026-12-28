@@ -1,19 +1,29 @@
 import type { SiteAdapter } from "./adapter-interface";
 import { ArticleAdapter } from "./article.adapter";
+import { DiscordAdapter } from "./discord.adapter";
+import { FacebookAdapter } from "./facebook.adapter";
 import { GenericAdapter } from "./generic.adapter";
 import { InstagramAdapter } from "./instagram.adapter";
-import { MessagingAdapter } from "./messaging.adapter";
 import { MoviePortalAdapter } from "./movie-portal.adapter";
 import { RedditAdapter } from "./reddit.adapter";
-import { SocialAdapter } from "./social.adapter";
+import { SnapchatAdapter } from "./snapchat.adapter";
+import { ThreadsAdapter } from "./threads.adapter";
+import { TikTokAdapter } from "./tiktok.adapter";
+import { WhatsAppAdapter } from "./whatsapp.adapter";
+import { XAdapter } from "./x.adapter";
 import { YouTubeAdapter } from "./youtube.adapter";
 
 const ADAPTERS: SiteAdapter[] = [
-  new InstagramAdapter(),
   new YouTubeAdapter(),
+  new InstagramAdapter(),
   new RedditAdapter(),
-  new MessagingAdapter(),
-  new SocialAdapter(),
+  new FacebookAdapter(),
+  new XAdapter(),
+  new ThreadsAdapter(),
+  new TikTokAdapter(),
+  new WhatsAppAdapter(),
+  new SnapchatAdapter(),
+  new DiscordAdapter(),
   new ArticleAdapter(),
   new MoviePortalAdapter(),
   new GenericAdapter(),

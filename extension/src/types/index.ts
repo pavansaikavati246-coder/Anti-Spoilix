@@ -42,6 +42,7 @@ export interface ExtensionMessage {
     | "GET_STATUS"
     | "SET_ENABLED"
     | "SET_SENSITIVITY"
+    | "SET_PLATFORM_ENABLED"
     | "TOGGLE_SITE"
     | "SUBMIT_FEEDBACK"
     | "MARK_SAFE"

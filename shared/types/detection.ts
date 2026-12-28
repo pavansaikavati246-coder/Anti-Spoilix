@@ -15,6 +15,8 @@ export type SpoilerCategory =
 
 export type ProtectionAction = "allow" | "blur" | "hide" | "warn" | "block_site";
 
+export type ProtectionLevel = "MILD" | "MODERATE" | "HEAVY";
+
 export type DetectionSourceMode = "cloud_ai" | "local_fallback" | "cached";
 
 export interface DetectionTextItem {
@@ -50,6 +52,7 @@ export interface DetectionDecision {
   policy_source?: PolicySource;
   protection_mode?: MovieProtectionMode;
   four_tier_severity?: FourTierSeverity;
+  protection_level?: ProtectionLevel;
   mandatory_locked?: boolean;
   website_blocked?: boolean;
 }

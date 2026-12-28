@@ -1,5 +1,6 @@
 import type {
   ExtensionSyncState,
+  GlobalPlatformSetting,
   GlobalProtectionSettings,
   TwoWayPolicyBundle,
 } from "@anti-spoilix/shared";
@@ -8,6 +9,19 @@ import { getStorageLocal, setStorageLocal } from "./chrome-storage";
 const POLICY_BUNDLE_KEY = "anti_spoilix_two_way_policy_bundle";
 const SYNC_STATE_KEY = "anti_spoilix_sync_state";
 const PROTECTION_HISTORY_KEY = "anti_spoilix_protection_history";
+
+export const DEFAULT_GLOBAL_PLATFORMS: GlobalPlatformSetting[] = [
+  { id: "def-ig", platform_key: "instagram", display_name: "Instagram", domains: ["instagram.com", "www.instagram.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-fb", platform_key: "facebook", display_name: "Facebook", domains: ["facebook.com", "www.facebook.com", "m.facebook.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-wa", platform_key: "whatsapp_web", display_name: "WhatsApp Web", domains: ["web.whatsapp.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-sc", platform_key: "snapchat_web", display_name: "Snapchat Web", domains: ["web.snapchat.com", "snapchat.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-yt", platform_key: "youtube", display_name: "YouTube", domains: ["youtube.com", "www.youtube.com", "m.youtube.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-rd", platform_key: "reddit", display_name: "Reddit", domains: ["reddit.com", "www.reddit.com", "old.reddit.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-x", platform_key: "x", display_name: "X (Twitter)", domains: ["x.com", "twitter.com", "www.x.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-tt", platform_key: "tiktok", display_name: "TikTok", domains: ["tiktok.com", "www.tiktok.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-th", platform_key: "threads", display_name: "Threads", domains: ["threads.net", "www.threads.net", "threads.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+  { id: "def-dc", platform_key: "discord_web", display_name: "Discord Web", domains: ["discord.com", "ptb.discord.com", "canary.discord.com"], is_globally_enabled: true, is_mandatory: false, default_mode: "spoiler_only", integration_status: "healthy" },
+];
 
 export const DEFAULT_GLOBAL_PROTECTION_SETTINGS: GlobalProtectionSettings = {
   id: "default",
@@ -34,7 +48,7 @@ export const DEFAULT_GLOBAL_PROTECTION_SETTINGS: GlobalProtectionSettings = {
 export const DEFAULT_POLICY_BUNDLE: TwoWayPolicyBundle = {
   globalSettings: DEFAULT_GLOBAL_PROTECTION_SETTINGS,
   globalMovies: [],
-  globalPlatforms: [],
+  globalPlatforms: DEFAULT_GLOBAL_PLATFORMS,
   globalWebsites: [],
   personalMovies: [],
   personalPlatformPrefs: [],
@@ -70,6 +84,10 @@ export async function loadTwoWayPolicyBundle(): Promise<TwoWayPolicyBundle> {
   return {
     ...DEFAULT_POLICY_BUNDLE,
     ...stored,
+    globalPlatforms:
+      stored.globalPlatforms && stored.globalPlatforms.length > 0
+        ? stored.globalPlatforms
+        : DEFAULT_GLOBAL_PLATFORMS,
     globalSettings: {
       ...DEFAULT_GLOBAL_PROTECTION_SETTINGS,
       ...(stored.globalSettings ?? {}),

@@ -1,6 +1,6 @@
 import type { SiteAdapter } from "../adapters/adapter-interface";
 import { computeFingerprint } from "../utils/hash";
-import { extractVisualMediaCues } from "./vision-extractor";
+import { analyzeContainerVisuals } from "./vision-analyzer";
 
 export interface ExtractedBatchItem {
   element_id: string;
@@ -10,7 +10,7 @@ export interface ExtractedBatchItem {
 }
 
 export class ElementDetector {
-  private readonly processed = new WeakSet<HTMLElement>();
+  private processed = new WeakSet<HTMLElement>();
   private readonly byId = new Map<string, HTMLElement>();
   private counter = 0;
 
@@ -32,6 +32,7 @@ export class ElementDetector {
 
   clear(): void {
     this.byId.clear();
+    this.processed = new WeakSet<HTMLElement>();
   }
 
   extractUnseenItems(
@@ -46,11 +47,12 @@ export class ElementDetector {
       if (this.isTracked(el)) continue;
       if (el.closest(".anti-spoilix-overlay-host")) continue;
       const rawText = adapter.extractText(el).trim();
-      const visualText = extractVisualMediaCues(el).trim();
+      const visualMeta = analyzeContainerVisuals(el);
+      const visualText = visualMeta.combinedVisualText.trim();
       const combined = visualText && !rawText.includes(visualText.slice(0, 24))
         ? `${rawText} ${visualText}`.trim()
         : rawText || visualText;
-      const effectiveMin = adapter.name === "movie_portal" ? 3 : Math.min(minLength, 12);
+      const effectiveMin = adapter.name === "movie_portal" ? 3 : Math.min(minLength, 10);
       if (combined.length < effectiveMin) continue;
 
       const clipped = combined.slice(0, 2200);

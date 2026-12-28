@@ -180,6 +180,12 @@ export async function analyzeBatchWithFallback(
     );
 
     if (policy.effective_protection) {
+      const protectionLevel =
+        policy.severity === "critical_spoiler" || policy.protection_mode === "complete_movie_protection"
+          ? "HEAVY"
+          : policy.severity === "heavy_spoiler"
+            ? "MODERATE"
+            : "MILD";
       decision = {
         ...decision,
         is_spoiler: true,
@@ -198,6 +204,7 @@ export async function analyzeBatchWithFallback(
         policy_source: policy.policy_source,
         protection_mode: policy.protection_mode,
         four_tier_severity: policy.severity,
+        protection_level: protectionLevel,
         mandatory_locked: policy.mandatory_locked,
         website_blocked: policy.website_blocked,
       };

@@ -34,6 +34,7 @@ export function isMovieOrWikiPortalHost(hostname: string): boolean {
 
 export class MoviePortalAdapter implements SiteAdapter {
   readonly name = "movie_portal";
+  readonly platformKey = "movie_portal";
 
   matches(hostname: string): boolean {
     const clean = (hostname || "").toLowerCase();

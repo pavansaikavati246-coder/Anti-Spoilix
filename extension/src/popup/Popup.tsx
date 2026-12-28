@@ -48,7 +48,6 @@ import {
   isSupabaseConfigured,
   removeWatchlistFromSupabase,
   searchCatalogInSupabase,
-  setUserPlatformPreferenceInSupabase,
   setUserWebsitePreferenceInSupabase,
   subscribeToUserRealtime,
   supabaseSignIn,
@@ -687,8 +686,8 @@ export const Popup: React.FC = () => {
                     onChange={(e) => setMovieMode(e.target.value as MovieProtectionMode)}
                     className="w-1/3 rounded-lg border border-[#303451] bg-[#0B1020] px-2 py-1.5 text-xs text-white"
                   >
-                    <option value="complete_movie_protection">COMPLETE BLOCK</option>
-                    <option value="spoiler_only">SPOILER-ONLY</option>
+                    <option value="complete_movie_protection">Complete</option>
+                    <option value="spoiler_only">Spoiler-Only</option>
                   </select>
                 </div>
                 <div className="flex items-center justify-between">
@@ -791,15 +790,12 @@ export const Popup: React.FC = () => {
                     <button
                       key={gp.platform_key}
                       type="button"
-                      disabled={lockedOff || gp.is_mandatory || !settings.userId}
+                      disabled={lockedOff || gp.is_mandatory}
                       onClick={async () => {
-                        if (!settings.userId) return;
-                        await setUserPlatformPreferenceInSupabase(
-                          settings.userId,
-                          gp.platform_key,
-                          !personalOn
-                        );
-                        await sendAction("SYNC_SETTINGS");
+                        await sendAction("SET_PLATFORM_ENABLED", {
+                          platformKey: gp.platform_key,
+                          enabled: !personalOn,
+                        });
                         await refresh();
                       }}
                       className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-[11px] ${

@@ -3,6 +3,9 @@ import type { TwoWayPolicyBundle } from "@anti-spoilix/shared";
 import { InstagramAdapter } from "../src/adapters/instagram.adapter";
 import { isPrivateMessagingHost } from "../src/adapters/messaging.adapter";
 import { MoviePortalAdapter } from "../src/adapters/movie-portal.adapter";
+import { YouTubeAdapter } from "../src/adapters/youtube.adapter";
+import { resolveProtectionLevel } from "../src/content/protection-engine";
+import { analyzeContainerVisuals } from "../src/content/vision-analyzer";
 import { identifyMovieInText } from "../src/services/movie-identifier";
 import { resolveTwoWayPolicy } from "../src/services/policy-resolver";
 
@@ -207,5 +210,92 @@ describe("Two-Way Policy Resolution & Movie Identification", () => {
     );
     expect(wikiRes.effective_protection).toBe(true);
     expect(wikiRes.movie_title).toBe("Bhogi");
+  });
+
+  it("extracts full YouTube thumbnail cards & Shorts and Instagram Reels/Posts without whole-page capture", () => {
+    document.body.innerHTML = `
+      <ytd-rich-item-renderer id="yt-home-card">
+        <ytd-thumbnail><img src="https://i.ytimg.com/vi/abc/hq720.jpg" alt="Bhogi Ending Explained Spoiler" /></ytd-thumbnail>
+        <a id="video-title">Bhogi Ending Explained — Villain Dies!</a>
+      </ytd-rich-item-renderer>
+      <ytd-reel-item-renderer id="yt-short">
+        <a id="video-title">Bhogi Climax Twist #shorts</a>
+      </ytd-reel-item-renderer>
+    `;
+    const yt = new YouTubeAdapter();
+    const ytCards = yt.getTargetContainers(document);
+    expect(ytCards.map((c) => c.id)).toEqual(["yt-home-card", "yt-short"]);
+    expect(yt.extractText(ytCards[0])).toContain("Bhogi Ending Explained");
+
+    document.body.innerHTML = `
+      <main id="ig-main">
+        <article id="ig-post">
+          <img src="https://cdn.example/poster.jpg" alt="Portrait of Iron Man in suit" />
+          <span dir="auto">Just a cool behind-the-scenes photo!</span>
+        </article>
+        <a id="ig-reel" href="/reel/XYZ123/">
+          <span dir="auto">Bhogi climax twist hero dies in finale!</span>
+        </a>
+      </main>
+    `;
+    const ig = new InstagramAdapter();
+    const igTargets = ig.getTargetContainers(document);
+    expect(igTargets.map((c) => c.id)).toEqual(["ig-post", "ig-reel"]);
+    expect(igTargets.some((c) => c.id === "ig-main")).toBe(false);
+
+    // Character photo alone MUST NOT trigger CV spoiler flag
+    const safeVisual = analyzeContainerVisuals(document.getElementById("ig-post")!);
+    expect(safeVisual.hasMedia).toBe(true);
+    expect(safeVisual.cvSpoilerCueDetected).toBe(false);
+  });
+
+  it("maps severity tiers to MILD (Yellow), MODERATE (Orange), and HEAVY (Red)", () => {
+    expect(
+      resolveProtectionLevel({
+        element_id: "1",
+        fingerprint: "f1",
+        is_spoiler: true,
+        severity: "potential_spoiler",
+        category: "plot_twist",
+        confidence: 0.55,
+        action: "blur",
+        reason: "test",
+        detected_entities: [],
+        mode: "local_fallback",
+        four_tier_severity: "mild_spoiler",
+      })
+    ).toBe("MILD");
+
+    expect(
+      resolveProtectionLevel({
+        element_id: "2",
+        fingerprint: "f2",
+        is_spoiler: true,
+        severity: "major_spoiler",
+        category: "character_death",
+        confidence: 0.78,
+        action: "blur",
+        reason: "test",
+        detected_entities: [],
+        mode: "cloud_ai",
+        four_tier_severity: "heavy_spoiler",
+      })
+    ).toBe("MODERATE");
+
+    expect(
+      resolveProtectionLevel({
+        element_id: "3",
+        fingerprint: "f3",
+        is_spoiler: true,
+        severity: "major_spoiler",
+        category: "ending_revelation",
+        confidence: 0.94,
+        action: "hide",
+        reason: "test",
+        detected_entities: [],
+        mode: "cloud_ai",
+        four_tier_severity: "critical_spoiler",
+      })
+    ).toBe("HEAVY");
   });
 });

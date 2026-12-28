@@ -10,6 +10,7 @@ import { extractSyncPayload, toggleSiteAllowlist } from "../services/protection.
 import { syncRulesFromBackend } from "../services/sync.service";
 import {
   recordPageProtectedInSupabase,
+  setUserPlatformPreferenceInSupabase,
   submitFeedbackToSupabase,
   syncSettingsToSupabase,
 } from "../services/supabase.service";
@@ -18,6 +19,7 @@ import {
   loadProtectionHistory,
   loadSyncState,
   loadTwoWayPolicyBundle,
+  saveTwoWayPolicyBundle,
 } from "../storage/policy-storage";
 import {
   loadExtensionSettings,
@@ -51,12 +53,23 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
 
     case "CHECK_WEBSITE_POLICY": {
       const domain = String((message.payload as { domain?: string })?.domain ?? "");
-      const bundle = await loadTwoWayPolicyBundle();
+      const [settings, bundle] = await Promise.all([
+        loadExtensionSettings(),
+        loadTwoWayPolicyBundle(),
+      ]);
+      const siteAllowlisted = settings.protected_websites.some(
+        (w) =>
+          w.mode === "allowlist" &&
+          (domain === w.domain || domain.endsWith(`.${w.domain}`))
+      );
       const policy = resolveTwoWayPolicy(
         "",
         domain,
         { severity: "non_spoiler", confidence: 0 },
-        bundle
+        {
+          ...bundle,
+          personalProtectionEnabled: settings.enabled,
+        }
       );
       return {
         websiteBlocked: policy.website_blocked,
@@ -64,6 +77,8 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
         platform: policy.platform,
         globalPlatformEnabled: policy.global_platform_enabled,
         personalPlatformEnabled: policy.personal_platform_enabled,
+        shieldEnabled: settings.enabled,
+        siteAllowlisted,
       };
     }
 
@@ -75,6 +90,22 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
         loadSyncState(),
         loadProtectionHistory(),
       ]);
+      const domain = await getActiveTabDomain();
+      const siteRule = settings.protected_websites.find(
+        (w) => domain === w.domain || domain.endsWith(`.${w.domain}`)
+      );
+      const sitePolicy = resolveTwoWayPolicy(
+        "",
+        domain,
+        { severity: "non_spoiler", confidence: 0 },
+        { ...policyBundle, personalProtectionEnabled: settings.enabled }
+      );
+      const isCurrentSiteProtected =
+        settings.enabled &&
+        siteRule?.mode !== "allowlist" &&
+        sitePolicy.global_platform_enabled &&
+        sitePolicy.personal_platform_enabled;
+
       const nextStatus = !settings.enabled
         ? "paused"
         : settings.authToken && health.reachable && health.model_loaded
@@ -86,8 +117,6 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
         modelVersion: health.model_version ?? s.modelVersion,
         modelAlgorithm: health.algorithm ?? s.modelAlgorithm,
       }));
-      const domain = await getActiveTabDomain();
-      const siteRule = settings.protected_websites.find((w) => w.domain === domain);
       return {
         settings,
         stats,
@@ -96,8 +125,40 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
         history,
         backendReachable: health.reachable,
         currentDomain: domain,
-        isCurrentSiteProtected: settings.enabled && siteRule?.mode !== "allowlist",
+        isCurrentSiteProtected,
       };
+    }
+
+    case "SET_PLATFORM_ENABLED": {
+      const { platformKey, enabled } = (message.payload ?? {}) as {
+        platformKey: string;
+        enabled: boolean;
+      };
+      const [settings, bundle] = await Promise.all([
+        loadExtensionSettings(),
+        loadTwoWayPolicyBundle(),
+      ]);
+      const gp = bundle.globalPlatforms.find((p) => p.platform_key === platformKey);
+      if (gp && !gp.is_globally_enabled && enabled) {
+        return { error: `Platform "${gp.display_name}" is globally disabled by Super Admin.` };
+      }
+      const nextPrefs = [
+        ...bundle.personalPlatformPrefs.filter((p) => p.platform_key !== platformKey),
+        {
+          platform_key: platformKey,
+          is_enabled: Boolean(enabled),
+          updated_at: new Date().toISOString(),
+        },
+      ];
+      const updatedBundle = await saveTwoWayPolicyBundle({ personalPlatformPrefs: nextPrefs });
+      if (settings.userId) {
+        try {
+          await setUserPlatformPreferenceInSupabase(settings.userId, platformKey, Boolean(enabled));
+        } catch {
+          // Local platform preference saved cleanly
+        }
+      }
+      return { policyBundle: updatedBundle };
     }
 
     case "SET_ENABLED": {

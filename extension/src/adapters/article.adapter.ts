@@ -2,6 +2,7 @@ import type { SiteAdapter } from "./adapter-interface";
 
 export class ArticleAdapter implements SiteAdapter {
   readonly name = "article";
+  readonly platformKey = "article";
   matches(hostname: string): boolean {
     return (
       hostname.includes("imdb.com") ||

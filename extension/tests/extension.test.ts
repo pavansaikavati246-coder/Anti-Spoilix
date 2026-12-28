@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { resolveSiteAdapter } from "../src/adapters/adapter-registry";
 import { ElementDetector } from "../src/content/detector";
+import { restoreAllProtections } from "../src/content/protection-engine";
 import { applySpoilerProtection } from "../src/content/spoiler-overlay";
 import { runLocalFallbackDetection } from "../src/local-ml/fallback-detector";
 import { DEFAULT_SETTINGS } from "../src/storage/settings-storage";
 
 describe("Anti-Spoilix MV3 Chrome Extension", () => {
-  it("resolves site adapters accurately", () => {
+  it("resolves independent site adapters accurately for all supported platforms", () => {
     expect(resolveSiteAdapter("www.youtube.com").name).toBe("youtube");
+    expect(resolveSiteAdapter("www.instagram.com").name).toBe("instagram");
     expect(resolveSiteAdapter("www.reddit.com").name).toBe("reddit");
-    expect(resolveSiteAdapter("x.com").name).toBe("social");
+    expect(resolveSiteAdapter("www.facebook.com").name).toBe("facebook");
+    expect(resolveSiteAdapter("x.com").name).toBe("x");
+    expect(resolveSiteAdapter("www.threads.net").name).toBe("threads");
+    expect(resolveSiteAdapter("www.tiktok.com").name).toBe("tiktok");
+    expect(resolveSiteAdapter("web.whatsapp.com").name).toBe("whatsapp_web");
+    expect(resolveSiteAdapter("web.snapchat.com").name).toBe("snapchat_web");
+    expect(resolveSiteAdapter("discord.com").name).toBe("discord_web");
     expect(resolveSiteAdapter("www.imdb.com").name).toBe("article");
+    expect(resolveSiteAdapter("en.wikipedia.org").name).toBe("movie_portal");
+    expect(resolveSiteAdapter("5movierulz.example").name).toBe("movie_portal");
     expect(resolveSiteAdapter("example.org").name).toBe("generic");
   });
 
@@ -56,5 +66,11 @@ describe("Anti-Spoilix MV3 Chrome Extension", () => {
     expect(rehideChip.style.display).toBe("inline-block");
     rehideChip.click();
     expect(host.style.display).toBe("flex");
+
+    // Verify 100% reversible DOM restoration (children preserved untouched, overlays cleared)
+    restoreAllProtections();
+    expect(el.dataset.spoilixProtected).toBeUndefined();
+    expect(el.querySelector(".anti-spoilix-overlay-host")).toBeNull();
+    expect(el.textContent).toContain("Walter White dies");
   });
 });

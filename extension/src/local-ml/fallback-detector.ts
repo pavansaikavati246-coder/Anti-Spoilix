@@ -22,14 +22,14 @@ const LOCAL_RULES: WeightedRule[] = [
   },
   {
     pattern:
-      /(?:\b(?:at the end|in the finale|ending reveals|post[- ]credits|final scene|ant mein|climax mein|chivarlo|mudivil|avasanam)\b|अंत में|क्लाइमेक्स|చివర్లో|முடிவில்|അവസാനം)/i,
-    weight: 0.34,
+      /(?:\b(?:at the end|in the finale|ending reveals|ending explained|climax explained|post[- ]credits|final scene|spoiler alert|leaked climax|leaked ending|ant mein|climax mein|chivarlo|mudivil|avasanam)\b|अंत में|क्लाइमेक्स|చివర్లో|முடிவில்|അവസാനം)/i,
+    weight: 0.42,
     category: "ending_revelation",
   },
   {
     pattern:
-      /(?:\b(?:plot twist|betrays|betrayed|secretly working|dhoka|mosam|dhrogam|chathichu)\b|धोखा|ट्विस्ट|మోసం|ట్విస్ట్|துரோகம்|ട്വിസ്റ്റ്|ചതിച്ചു)/i,
-    weight: 0.32,
+      /(?:\b(?:plot twist|big twist|secret twist|betrays|betrayed|secretly working|dhoka|mosam|dhrogam|chathichu)\b|धोखा|ट्विस्ट|మోసం|ట్విస్ట్|துரோகம்|ട്വിസ്റ്റ്|ചതിച്ചു)/i,
+    weight: 0.36,
     category: "plot_twist",
   },
   {

@@ -16,6 +16,7 @@ export function isPrivateMessagingHost(hostname: string): boolean {
 
 export class MessagingAdapter implements SiteAdapter {
   readonly name = "messaging_web";
+  readonly platformKey = "messaging_web";
   readonly requiresLocalPrivacyByDefault = true;
 
   matches(hostname: string): boolean {

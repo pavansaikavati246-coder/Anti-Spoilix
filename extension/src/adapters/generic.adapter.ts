@@ -2,6 +2,7 @@ import type { SiteAdapter } from "./adapter-interface";
 
 export class GenericAdapter implements SiteAdapter {
   readonly name = "generic";
+  readonly platformKey = "generic";
   matches(): boolean {
     return true;
   }
