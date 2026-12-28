@@ -99,8 +99,10 @@ def main() -> None:
                 # Advance progress to Season 2 (so Season 1 is watched, Season 3 is unwatched)
                 popup.locator("button[aria-label='Next season']").first.click()
                 popup.wait_for_selector("text=S2", timeout=10000)
+                popup.wait_for_selector("button[aria-label='Next episode']:not([disabled])", timeout=10000)
                 popup.locator("button[aria-label='Next episode']").first.click()
                 popup.wait_for_selector("text=E1", timeout=10000)
+                popup.wait_for_selector("button[aria-label='Next episode']:not([disabled])", timeout=10000)
 
                 # Switch back to Protection tab & confirm PROTECTION ACTIVE hero + Context AI Active
                 popup.click("button:has-text('Back to Shield')")

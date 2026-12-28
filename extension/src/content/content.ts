@@ -16,6 +16,7 @@ let pageRegistered = false;
 let protectionActive = true;
 let scanRunning = false;
 let scanQueued = false;
+let scanQueuedAllowHidden = false;
 
 async function sendRuntimeMessage<T>(msg: ExtensionMessage): Promise<T | null> {
   if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
@@ -36,6 +37,7 @@ async function scanDom(allowHidden = false): Promise<void> {
   if (document.hidden && !allowHidden) return;
   if (scanRunning) {
     scanQueued = true;
+    if (allowHidden) scanQueuedAllowHidden = true;
     return;
   }
   scanRunning = true;
@@ -241,8 +243,10 @@ async function scanDom(allowHidden = false): Promise<void> {
   } finally {
     scanRunning = false;
     if (scanQueued) {
+      const queuedAllowHidden = scanQueuedAllowHidden;
       scanQueued = false;
-      setTimeout(() => void scanDom(), 60);
+      scanQueuedAllowHidden = false;
+      setTimeout(() => void scanDom(queuedAllowHidden), 60);
     }
   }
 }

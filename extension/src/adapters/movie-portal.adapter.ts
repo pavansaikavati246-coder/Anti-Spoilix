@@ -1,8 +1,10 @@
 import { getEffectiveSelectors } from "../services/platform-config.service";
 import {
   deduplicateContainers,
+  extractStandardMedia,
   querySelectorAllSafe,
   type AdapterCapabilities,
+  type ExtractedMediaMeta,
   type SiteAdapter,
 } from "./adapter-interface";
 
@@ -112,5 +114,9 @@ export class MoviePortalAdapter implements SiteAdapter {
     });
 
     return parts.join(" • ").replace(/\s+/g, " ").trim();
+  }
+
+  extractMedia(container: HTMLElement): ExtractedMediaMeta {
+    return extractStandardMedia(container);
   }
 }

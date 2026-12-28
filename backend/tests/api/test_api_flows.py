@@ -139,6 +139,11 @@ async def test_full_user_lifecycle_catalog_watchlist_detection_analytics(client)
     assert pub.json()["catalog_titles"] >= 1
     assert pub.json()["dataset_samples"] >= 1
 
+    pub_cfg = await client.get("/api/v1/public/platform-config")
+    assert pub_cfg.status_code == 200
+    assert "youtube" in pub_cfg.json()["platforms"]
+    assert "instagram" in pub_cfg.json()["platforms"]
+
     # 6b. Infinite Dataset reflects feedback correction -> user_feedback
     ds_stats = await client.get("/api/v1/dataset/stats")
     assert ds_stats.status_code == 200

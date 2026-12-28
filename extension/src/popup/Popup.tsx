@@ -61,6 +61,7 @@ import {
   DEFAULT_SYNC_STATE,
   saveTwoWayPolicyBundle,
 } from "../storage/policy-storage";
+import { clearDecisionCache } from "../storage/cache-storage";
 import { saveExtensionSettings } from "../storage/settings-storage";
 import type { AIStatusState, ExtensionSettings, LocalProtectionStats } from "../types";
 
@@ -119,6 +120,7 @@ export const Popup: React.FC = () => {
   const [spoilerKw, setSpoilerKw] = useState("");
   const [spoilerMovie, setSpoilerMovie] = useState("");
   const [spoilerSavedMsg, setSpoilerSavedMsg] = useState<string | null>(null);
+  const [savingProgressId, setSavingProgressId] = useState<string | null>(null);
 
   const loadRemoteUserState = useCallback(async (snap: StatusSnapshot) => {
     if (!snap.settings.authToken && !snap.settings.userId) {
@@ -207,11 +209,24 @@ export const Popup: React.FC = () => {
   const isDark = settings.theme !== "light";
 
   const toggleGlobal = async () => {
-    await sendAction("SET_ENABLED", { enabled: !settings.enabled });
+    const nextEnabled = !settings.enabled;
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            settings: { ...prev.settings, enabled: nextEnabled },
+            stats: { ...prev.stats, aiStatus: nextEnabled ? "local_fallback" : "paused" },
+          }
+        : prev
+    );
+    await sendAction("SET_ENABLED", { enabled: nextEnabled });
     await refresh();
   };
 
   const changeSensitivity = async (sensitivity: SensitivityLevel) => {
+    setSnapshot((prev) =>
+      prev ? { ...prev, settings: { ...prev.settings, sensitivity } } : prev
+    );
     await sendAction("SET_SENSITIVITY", { sensitivity });
     await refresh();
   };
@@ -315,7 +330,8 @@ export const Popup: React.FC = () => {
     episode: number,
     completed: boolean
   ) => {
-    if (!settings.authToken && !settings.userId) return;
+    if ((!settings.authToken && !settings.userId) || savingProgressId === entry.content_id) return;
+    setSavingProgressId(entry.content_id);
     const nextSeason = Math.max(1, season);
     const nextEpisode = Math.max(0, episode);
     setWatchlist((prev) =>
@@ -337,12 +353,17 @@ export const Popup: React.FC = () => {
       is_completed: completed,
       status: completed ? "completed" : "watching",
     };
-    if (settings.userId && isSupabaseConfigured()) {
-      await updateProgressInSupabase(settings.userId, entry.content_id, progressPayload);
-    } else if (settings.authToken) {
-      await updateProgressApi(settings.apiBaseUrl, settings.authToken, entry.content_id, progressPayload);
+    try {
+      if (settings.userId && isSupabaseConfigured()) {
+        await updateProgressInSupabase(settings.userId, entry.content_id, progressPayload);
+      } else if (settings.authToken) {
+        await updateProgressApi(settings.apiBaseUrl, settings.authToken, entry.content_id, progressPayload);
+      }
+      await clearDecisionCache();
+      await refresh();
+    } finally {
+      setSavingProgressId(null);
     }
-    await refresh();
   };
 
   const detectedCount = cloudStats
@@ -1042,15 +1063,19 @@ export const Popup: React.FC = () => {
                 </div>
               )}
 
-              {watchlist.map((entry) => (
+              {watchlist.map((entry) => {
+                const isSaving = savingProgressId === entry.content_id;
+                return (
                 <div
                   key={entry.id}
+                  data-syncing={isSaving ? "true" : "false"}
                   className="rounded-xl border border-[#303451] bg-[#151A2E]/85 p-3 text-sm"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-semibold">{entry.title}</span>
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={() => {
                         const doRemove =
                           settings.userId && isSupabaseConfigured()
@@ -1058,7 +1083,7 @@ export const Popup: React.FC = () => {
                             : removeWatchlistApi(settings.apiBaseUrl, settings.authToken!, entry.id);
                         void doRemove.then(() => refresh());
                       }}
-                      className="text-slate-400 hover:text-[#EF4444]"
+                      className="text-slate-400 hover:text-[#EF4444] disabled:opacity-50"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -1069,6 +1094,7 @@ export const Popup: React.FC = () => {
                         <span className="font-medium text-slate-300">S{entry.current_season}</span>
                         <button
                           type="button"
+                          disabled={isSaving}
                           aria-label="Previous season"
                           onClick={() =>
                             void stepProgress(
@@ -1078,17 +1104,18 @@ export const Popup: React.FC = () => {
                               false
                             )
                           }
-                          className="rounded border border-[#303451] p-1"
+                          className="rounded border border-[#303451] p-1 disabled:opacity-40"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
                         <button
                           type="button"
+                          disabled={isSaving}
                           aria-label="Next season"
                           onClick={() =>
                             void stepProgress(entry, entry.current_season + 1, 0, false)
                           }
-                          className="rounded border border-[#303451] p-1"
+                          className="rounded border border-[#303451] p-1 disabled:opacity-40"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
@@ -1097,6 +1124,7 @@ export const Popup: React.FC = () => {
                         <span className="font-medium text-slate-300">E{entry.current_episode}</span>
                         <button
                           type="button"
+                          disabled={isSaving}
                           aria-label="Previous episode"
                           onClick={() =>
                             void stepProgress(
@@ -1106,12 +1134,13 @@ export const Popup: React.FC = () => {
                               false
                             )
                           }
-                          className="rounded border border-[#303451] p-1"
+                          className="rounded border border-[#303451] p-1 disabled:opacity-40"
                         >
                           <Minus className="h-3 w-3" />
                         </button>
                         <button
                           type="button"
+                          disabled={isSaving}
                           aria-label="Next episode"
                           onClick={() =>
                             void stepProgress(
@@ -1121,7 +1150,7 @@ export const Popup: React.FC = () => {
                               false
                             )
                           }
-                          className="rounded border border-[#303451] p-1"
+                          className="rounded border border-[#303451] p-1 disabled:opacity-40"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
@@ -1129,6 +1158,7 @@ export const Popup: React.FC = () => {
                     </div>
                     <button
                       type="button"
+                      disabled={isSaving}
                       onClick={() =>
                         void stepProgress(
                           entry,
@@ -1137,7 +1167,7 @@ export const Popup: React.FC = () => {
                           !entry.is_completed
                         )
                       }
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold disabled:opacity-40 ${
                         entry.is_completed
                           ? "bg-[#22C55E]/20 text-[#22C55E]"
                           : "border border-[#303451] text-slate-300"
@@ -1148,7 +1178,8 @@ export const Popup: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

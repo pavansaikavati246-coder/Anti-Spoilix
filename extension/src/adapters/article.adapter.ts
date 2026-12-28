@@ -1,4 +1,8 @@
-import type { SiteAdapter } from "./adapter-interface";
+import {
+  extractStandardMedia,
+  type ExtractedMediaMeta,
+  type SiteAdapter,
+} from "./adapter-interface";
 
 export class ArticleAdapter implements SiteAdapter {
   readonly name = "article";
@@ -18,5 +22,8 @@ export class ArticleAdapter implements SiteAdapter {
   }
   extractText(container: HTMLElement): string {
     return (container.innerText || container.textContent || "").trim();
+  }
+  extractMedia(container: HTMLElement): ExtractedMediaMeta {
+    return extractStandardMedia(container);
   }
 }
