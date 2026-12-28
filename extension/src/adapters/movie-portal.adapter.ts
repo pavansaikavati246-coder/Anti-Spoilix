@@ -1,4 +1,10 @@
-import type { SiteAdapter } from "./adapter-interface";
+import { getEffectiveSelectors } from "../services/platform-config.service";
+import {
+  deduplicateContainers,
+  querySelectorAllSafe,
+  type AdapterCapabilities,
+  type SiteAdapter,
+} from "./adapter-interface";
 
 const MOVIE_PORTAL_ONLY_HINTS = [
   "movierulz",
@@ -27,6 +33,28 @@ const ALL_MOVIE_PORTAL_CONTEXT_HINTS = [
   "ign.com",
 ];
 
+const DEFAULT_MOVIE_PORTAL_SELECTORS = [
+  ".cont_display",
+  ".boxed",
+  ".article-item",
+  ".movie-card",
+  ".film-card",
+  "[class*='movie-item']",
+  "[class*='poster-card']",
+  "figure",
+  "article",
+  "#firstHeading",
+  "table.infobox",
+  ".mw-parser-output > p",
+  ".mw-parser-output > ul > li",
+  ".mw-parser-output > h2",
+  ".mw-parser-output > h3",
+  ".review_body",
+  "[data-spoilix-target]",
+  "main li",
+  "main p",
+];
+
 export function isMovieOrWikiPortalHost(hostname: string): boolean {
   const clean = (hostname || "").toLowerCase();
   return ALL_MOVIE_PORTAL_CONTEXT_HINTS.some((h) => clean.includes(h));
@@ -41,40 +69,33 @@ export class MoviePortalAdapter implements SiteAdapter {
     return MOVIE_PORTAL_ONLY_HINTS.some((h) => clean.includes(h));
   }
 
-  getTargetContainers(root: ParentNode): HTMLElement[] {
-    const selectors = [
-      // Common movie directory cards (MovieRulz, iBomma, Indian4Movies, OTT tiles)
-      ".cont_display",
-      ".boxed",
-      ".article-item",
-      ".movie-card",
-      ".film-card",
-      "[class*='movie-item']",
-      "[class*='poster-card']",
-      "figure",
-      "article",
-      // Wikipedia / Wiki plot, infobox, headings & list items
-      "#firstHeading",
-      "table.infobox",
-      ".mw-parser-output > p",
-      ".mw-parser-output > ul > li",
-      ".mw-parser-output > h2",
-      ".mw-parser-output > h3",
-      // Fallback movie links / list cards
-      ".review_body",
-      "[data-spoilix-target]",
-      "main li",
-      "main p",
-    ].join(", ");
+  resolveSubPlatformKey(hostname: string): string {
+    const clean = (hostname || "").toLowerCase();
+    if (clean.includes("ibomma")) return "ibomma";
+    if (clean.includes("indian4movies")) return "indian4movies";
+    if (clean.includes("movieblast")) return "movieblast";
+    if (clean.includes("movierulz")) return "movierulz";
+    if (clean.includes("wikipedia.org")) return "wikipedia";
+    return "movie_portal";
+  }
 
-    const raw = Array.from(root.querySelectorAll<HTMLElement>(selectors));
-    const unique: HTMLElement[] = [];
-    for (const el of raw) {
-      if (!unique.some((existing) => existing !== el && existing.contains(el))) {
-        unique.push(el);
-      }
-    }
-    return unique;
+  getCapabilities(): AdapterCapabilities {
+    return {
+      supportedContentTypes: [
+        "Title listings & posters",
+        "Plot sections & infoboxes",
+        "Reviews & episode lists",
+      ],
+      limitationNote:
+        "Legitimate browser-side DOM filtering only; never scrapes, downloads, or bypasses portal controls.",
+    };
+  }
+
+  getTargetContainers(root: ParentNode): HTMLElement[] {
+    const subKey =
+      typeof window !== "undefined" ? this.resolveSubPlatformKey(window.location.hostname) : "wikipedia";
+    const selectors = getEffectiveSelectors(subKey, DEFAULT_MOVIE_PORTAL_SELECTORS);
+    return deduplicateContainers(querySelectorAllSafe(root, selectors), 1600);
   }
 
   extractText(container: HTMLElement): string {

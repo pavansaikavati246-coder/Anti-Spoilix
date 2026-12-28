@@ -225,7 +225,7 @@ export function applyUniversalProtection(
 
   const revealBtn = document.createElement("button");
   revealBtn.type = "button";
-  revealBtn.textContent = isCompact ? "Reveal" : "Reveal Anyway";
+  revealBtn.textContent = isCompact ? "Reveal Once" : "Reveal Once";
   revealBtn.style.cssText =
     "flex:1;cursor:pointer;border:none;background:linear-gradient(90deg,#7C3AED,#9333EA);color:#FFFFFF;padding:7px 12px;border-radius:9px;font-size:12px;font-weight:700;";
 
@@ -247,7 +247,7 @@ export function applyUniversalProtection(
     return b;
   };
 
-  const safeBtn = mkLink("Mark Safe");
+  const safeBtn = mkLink("Always Allow");
   const allowSiteBtn = mkLink("Allowlist Site");
   const reportBtn = mkLink("Report Incorrect");
 

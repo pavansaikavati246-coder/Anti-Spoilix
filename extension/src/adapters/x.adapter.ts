@@ -1,9 +1,17 @@
+import { getEffectiveSelectors } from "../services/platform-config.service";
 import {
   deduplicateContainers,
   extractStandardMedia,
+  querySelectorAllSafe,
+  type AdapterCapabilities,
   type ExtractedMediaMeta,
   type SiteAdapter,
 } from "./adapter-interface";
+
+const X_DEFAULT_SELECTORS = [
+  "article[data-testid='tweet']",
+  "div[data-testid='cellInnerDiv'] article",
+];
 
 export class XAdapter implements SiteAdapter {
   readonly name = "x";
@@ -18,12 +26,16 @@ export class XAdapter implements SiteAdapter {
     );
   }
 
+  getCapabilities(): AdapterCapabilities {
+    return {
+      supportedContentTypes: ["Posts", "Images & GIFs", "Video previews", "Quoted cards"],
+      limitationNote: null,
+    };
+  }
+
   getTargetContainers(root: ParentNode): HTMLElement[] {
-    const selectors = [
-      "article[data-testid='tweet']",
-      "div[data-testid='cellInnerDiv'] article",
-    ].join(", ");
-    return deduplicateContainers(Array.from(root.querySelectorAll<HTMLElement>(selectors)), 1500);
+    const selectors = getEffectiveSelectors("x", X_DEFAULT_SELECTORS);
+    return deduplicateContainers(querySelectorAllSafe(root, selectors), 1500);
   }
 
   extractText(container: HTMLElement): string {
@@ -32,12 +44,15 @@ export class XAdapter implements SiteAdapter {
       const clean = (val || "").replace(/\s+/g, " ").trim();
       if (clean.length >= 2) parts.add(clean);
     };
-    container
-      .querySelectorAll<HTMLElement>("[data-testid='tweetText'], [data-testid='card.wrapper'], img[alt]")
-      .forEach((el) => {
-        add(el.innerText || el.textContent);
-        add(el.getAttribute("alt"));
-      });
+    querySelectorAllSafe(container, [
+      "[data-testid='tweetText']",
+      "[data-testid='card.wrapper']",
+      "[data-testid='tweetPhoto'] img[alt]",
+      "img[alt]",
+    ]).forEach((el) => {
+      add(el.innerText || el.textContent);
+      add(el.getAttribute("alt"));
+    });
     if (parts.size === 0) add(container.innerText || container.textContent);
     return Array.from(parts).join(" • ").slice(0, 1800);
   }

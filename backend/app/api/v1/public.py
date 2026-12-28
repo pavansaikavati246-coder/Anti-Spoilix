@@ -35,3 +35,69 @@ async def public_stats(db: AsyncSession = Depends(get_db)) -> dict:
         "test_accuracy": test_eval.get("accuracy") if isinstance(test_eval, dict) else None,
         "test_f1": test_eval.get("f1_score") if isinstance(test_eval, dict) else None,
     }
+
+
+@router.get("/platform-config")
+async def public_platform_config() -> dict:
+    """Return validated, data-only DOM selector configuration for extension self-healing."""
+    return {
+        "version": "2.1.1",
+        "publishedAt": "2026-12-28T00:00:00.000Z",
+        "source": "remote_verified",
+        "platforms": {
+            "youtube": {
+                "platformKey": "youtube",
+                "containerSelectors": [
+                    "ytd-rich-item-renderer",
+                    "ytd-rich-grid-media",
+                    "yt-lockup-view-model",
+                    "ytd-video-renderer",
+                    "ytd-compact-video-renderer",
+                    "ytd-reel-item-renderer",
+                    "ytm-shorts-lockup-view-model",
+                    "ytm-shorts-lockup-view-model-v2",
+                    "ytd-reel-video-renderer",
+                    "#above-the-fold #title",
+                    "ytd-watch-metadata #description-inline-expander",
+                    "ytd-comment-thread-renderer",
+                    "ytd-comment-view-model",
+                ],
+                "textSelectors": [
+                    "#video-title",
+                    "#video-title-link",
+                    "h3 a",
+                    "yt-shorts-video-title-view-model",
+                    "#content-text",
+                ],
+                "supportedContentTypes": [
+                    "Homepage thumbnails & previews",
+                    "Search results",
+                    "Shorts shelves & player",
+                    "Sidebar recommendations",
+                    "Watch title, description & comments",
+                ],
+            },
+            "instagram": {
+                "platformKey": "instagram",
+                "containerSelectors": [
+                    "main article",
+                    "div[role='dialog'] article",
+                    "main a[href*='/reel/']",
+                    "main a[href*='/reels/']",
+                    "main a[href*='/p/']",
+                    "main section div[role='presentation']",
+                    "section[role='dialog'] > div",
+                    "ul._a9ym li",
+                    "ul ul li",
+                ],
+                "textSelectors": ["h1", "h2", "span[dir='auto']", "div[dir='auto']", "figcaption"],
+                "supportedContentTypes": [
+                    "Home feed & carousel posts",
+                    "Reels thumbnails & previews",
+                    "Explore grid",
+                    "Captions & comments",
+                    "Accessible Stories dialogs",
+                ],
+            },
+        },
+    }

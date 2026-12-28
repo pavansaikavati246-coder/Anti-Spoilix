@@ -28,7 +28,12 @@ export function extractVisualMediaCues(container: HTMLElement): string {
     addCue(img.getAttribute("title"));
     addCue(img.getAttribute("aria-label"));
     // Extract readable filename slugs when poster/thumbnail URLs contain movie titles
-    const src = img.getAttribute("src") || "";
+    const src =
+      img.currentSrc ||
+      img.getAttribute("src") ||
+      img.getAttribute("data-src") ||
+      img.getAttribute("data-lazy-src") ||
+      "";
     const slugMatch = src.match(/\/([a-zA-Z0-9_-]{5,60})\.(?:jpg|jpeg|png|webp)/i);
     if (slugMatch?.[1] && !/^[0-9a-f_-]{20,}$/i.test(slugMatch[1])) {
       addCue(slugMatch[1].replace(/[-_]+/g, " "));

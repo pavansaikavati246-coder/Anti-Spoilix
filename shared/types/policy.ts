@@ -210,3 +210,49 @@ export interface TwoWayPolicyBundle {
   personalWarningEnabled: boolean;
   personalBlurPx: number;
 }
+
+export type PlatformHealthStatus =
+  | "WORKING"
+  | "PARTIAL"
+  | "DEGRADED"
+  | "UNAVAILABLE"
+  | "NOT TESTED";
+
+export interface PlatformHealthRecord {
+  platformKey: string;
+  displayName: string;
+  status: PlatformHealthStatus;
+  contentDetectionStatus: "ok" | "no_containers" | "restricted" | "error" | "idle";
+  lastSuccessfulScan: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  supportedContentTypes: string[];
+  limitationNote: string | null;
+  protectionStatus: "active" | "paused_user" | "disabled_global" | "allowlisted";
+  configVersion: string;
+  containersScanned: number;
+  blockedCount: number;
+}
+
+export interface PlatformSelectorRule {
+  platformKey: string;
+  containerSelectors: string[];
+  textSelectors: string[];
+  supportedContentTypes: string[];
+  limitationNote?: string;
+}
+
+export interface VersionedPlatformConfig {
+  version: string;
+  publishedAt: string;
+  checksum: string;
+  source: "bundled_default" | "remote_verified" | "rolled_back";
+  platforms: Record<string, PlatformSelectorRule>;
+}
+
+export interface PlatformConfigState {
+  activeConfig: VersionedPlatformConfig;
+  previousConfig: VersionedPlatformConfig | null;
+  lastUpdatedAt: string | null;
+  lastUpdateError: string | null;
+}

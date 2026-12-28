@@ -22,6 +22,8 @@ export interface ExtensionSettings extends ProtectionRulesConfig {
   showWarningBadge: boolean;
   telemetryOptIn: boolean;
   contextMenuEnabled: boolean;
+  autoUpdateMovieMetadata: boolean;
+  lastMetadataRefreshAt: string | null;
   disabledCategories: string[];
 }
 
@@ -48,7 +50,12 @@ export interface ExtensionMessage {
     | "MARK_SAFE"
     | "SYNC_SETTINGS"
     | "INCREMENT_PAGE"
-    | "CHECK_WEBSITE_POLICY";
+    | "CHECK_WEBSITE_POLICY"
+    | "REPORT_PLATFORM_HEALTH"
+    | "GET_PLATFORM_HEALTH"
+    | "REFRESH_PLATFORM_CONFIG"
+    | "ROLLBACK_PLATFORM_CONFIG"
+    | "REFRESH_MOVIE_METADATA";
   payload?: unknown;
 }
 

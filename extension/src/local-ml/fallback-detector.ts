@@ -10,7 +10,7 @@ interface WeightedRule {
 const LOCAL_RULES: WeightedRule[] = [
   {
     pattern:
-      /(?:\b(?:dies|died|dead|killed|murdered|sacrifices himself|sacrificed|executed|mar gaya|mar gayi|maar dala|chanipoyadu|chanipoyindi|champesadu|sethutan|iranthuvittar|konnutan|marichu|konnu)\b|मर गया|मर गई|हत्या|చనిపోయాడు|చంపేశాడు|இறந்துவிட்டார்|செத்துட்டான்|മരിച്ചു|കൊന്നു)/i,
+      /(?:\b(?:dies|died|dead|killed|kills|murdered|sacrifices himself|sacrificed|executed|mar gaya|mar gayi|maar dala|chanipoyadu|chanipoyindi|champesadu|sethutan|iranthuvittar|konnutan|marichu|konnu)\b|मर गया|मर गई|हत्या|చనిపోయాడు|చంపేశాడు|இறந்துவிட்டார்|செத்துட்டான்|മരിച്ചു|കൊന്നു)/i,
     weight: 0.48,
     category: "character_death",
   },
@@ -22,7 +22,7 @@ const LOCAL_RULES: WeightedRule[] = [
   },
   {
     pattern:
-      /(?:\b(?:at the end|in the finale|ending reveals|ending explained|climax explained|post[- ]credits|final scene|spoiler alert|leaked climax|leaked ending|ant mein|climax mein|chivarlo|mudivil|avasanam)\b|अंत में|क्लाइमेक्स|చివర్లో|முடிவில்|അവസാനം)/i,
+      /(?:\b(?:at the end|in the finale|ending reveals|ending revealed|ending explained|climax explained|climax revealed|post[- ]credits|final scene|spoiler alert|leaked climax|leaked ending|ant mein|climax mein|chivarlo|mudivil|avasanam)\b|अंत में|क्लाइमेक्स|చివర్లో|முடிவில்|അവസാനം)/i,
     weight: 0.42,
     category: "ending_revelation",
   },

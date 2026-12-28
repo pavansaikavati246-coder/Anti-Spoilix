@@ -6,6 +6,10 @@ import {
 } from "../services/api.service";
 import { analyzeBatchWithFallback } from "../services/detection.service";
 import { resolveTwoWayPolicy } from "../services/policy-resolver";
+import {
+  fetchAndApplyRemotePlatformConfig,
+  rollbackPlatformConfig,
+} from "../services/platform-config.service";
 import { extractSyncPayload, toggleSiteAllowlist } from "../services/protection.service";
 import { syncRulesFromBackend } from "../services/sync.service";
 import {
@@ -15,6 +19,12 @@ import {
   syncSettingsToSupabase,
 } from "../services/supabase.service";
 import { markFingerprintSafe } from "../storage/cache-storage";
+import { loadPlatformConfigState } from "../storage/platform-config-storage";
+import {
+  loadPlatformHealthMap,
+  recordPlatformHealthUpdate,
+  type PlatformHealthReportPayload,
+} from "../storage/platform-health-storage";
 import {
   loadProtectionHistory,
   loadSyncState,
@@ -317,6 +327,45 @@ export async function handleExtensionMessage(message: ExtensionMessage): Promise
       const ok = await syncRulesFromBackend();
       const stats = await loadProtectionStats();
       return { synced: ok, stats };
+    }
+
+    case "REPORT_PLATFORM_HEALTH": {
+      const payload = message.payload as PlatformHealthReportPayload;
+      if (!payload?.platformKey) return { error: "Missing platformKey" };
+      const record = await recordPlatformHealthUpdate(payload);
+      return { record };
+    }
+
+    case "GET_PLATFORM_HEALTH": {
+      const [healthMap, configState] = await Promise.all([
+        loadPlatformHealthMap(),
+        loadPlatformConfigState(),
+      ]);
+      return { healthMap, configState };
+    }
+
+    case "REFRESH_PLATFORM_CONFIG": {
+      const settings = await loadExtensionSettings();
+      const configState = await fetchAndApplyRemotePlatformConfig(settings.apiBaseUrl);
+      return { configState };
+    }
+
+    case "ROLLBACK_PLATFORM_CONFIG": {
+      const configState = await rollbackPlatformConfig();
+      return { configState };
+    }
+
+    case "REFRESH_MOVIE_METADATA": {
+      const settings = await loadExtensionSettings();
+      const ok = await syncRulesFromBackend();
+      const updated = await saveExtensionSettings({
+        lastMetadataRefreshAt: new Date().toISOString(),
+        autoUpdateMovieMetadata:
+          typeof (message.payload as { auto?: boolean })?.auto === "boolean"
+            ? Boolean((message.payload as { auto?: boolean }).auto)
+            : settings.autoUpdateMovieMetadata,
+      });
+      return { synced: ok, settings: updated };
     }
 
     default:

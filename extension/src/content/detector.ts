@@ -27,7 +27,20 @@ export class ElementDetector {
   }
 
   getElement(id: string): HTMLElement | undefined {
-    return this.byId.get(id);
+    const el = this.byId.get(id);
+    if (el && !el.isConnected) {
+      this.byId.delete(id);
+      return undefined;
+    }
+    return el;
+  }
+
+  pruneDisconnected(): void {
+    for (const [id, el] of this.byId.entries()) {
+      if (!el.isConnected) {
+        this.byId.delete(id);
+      }
+    }
   }
 
   clear(): void {
@@ -39,19 +52,22 @@ export class ElementDetector {
     root: ParentNode,
     adapter: SiteAdapter,
     minLength = 18
-  ): ExtractedBatchItem[] {
+  ): { items: ExtractedBatchItem[]; totalContainersFound: number } {
+    this.pruneDisconnected();
     const containers = adapter.getTargetContainers(root);
     const results: ExtractedBatchItem[] = [];
 
     for (const el of containers) {
+      if (!el.isConnected) continue;
       if (this.isTracked(el)) continue;
       if (el.closest(".anti-spoilix-overlay-host")) continue;
       const rawText = adapter.extractText(el).trim();
       const visualMeta = analyzeContainerVisuals(el);
       const visualText = visualMeta.combinedVisualText.trim();
-      const combined = visualText && !rawText.includes(visualText.slice(0, 24))
-        ? `${rawText} ${visualText}`.trim()
-        : rawText || visualText;
+      const combined =
+        visualText && !rawText.includes(visualText.slice(0, 24))
+          ? `${rawText} ${visualText}`.trim()
+          : rawText || visualText;
       const effectiveMin = adapter.name === "movie_portal" ? 3 : Math.min(minLength, 10);
       if (combined.length < effectiveMin) continue;
 
@@ -65,6 +81,6 @@ export class ElementDetector {
       });
     }
 
-    return results;
+    return { items: results, totalContainersFound: containers.length };
   }
 }

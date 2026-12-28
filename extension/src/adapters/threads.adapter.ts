@@ -1,9 +1,14 @@
+import { getEffectiveSelectors } from "../services/platform-config.service";
 import {
   deduplicateContainers,
   extractStandardMedia,
+  querySelectorAllSafe,
+  type AdapterCapabilities,
   type ExtractedMediaMeta,
   type SiteAdapter,
 } from "./adapter-interface";
+
+const THREADS_DEFAULT_SELECTORS = ["div[data-pressable-container='true']", "main article"];
 
 export class ThreadsAdapter implements SiteAdapter {
   readonly name = "threads";
@@ -18,12 +23,16 @@ export class ThreadsAdapter implements SiteAdapter {
     );
   }
 
+  getCapabilities(): AdapterCapabilities {
+    return {
+      supportedContentTypes: ["Posts", "Images", "Video cards", "Captions"],
+      limitationNote: null,
+    };
+  }
+
   getTargetContainers(root: ParentNode): HTMLElement[] {
-    const selectors = [
-      "div[data-pressable-container='true']",
-      "main article",
-    ].join(", ");
-    return deduplicateContainers(Array.from(root.querySelectorAll<HTMLElement>(selectors)), 1400);
+    const selectors = getEffectiveSelectors("threads", THREADS_DEFAULT_SELECTORS);
+    return deduplicateContainers(querySelectorAllSafe(root, selectors), 1400);
   }
 
   extractText(container: HTMLElement): string {

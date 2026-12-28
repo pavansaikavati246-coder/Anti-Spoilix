@@ -16,7 +16,27 @@ import { postBatchDetection } from "./api.service";
 import { resolveTwoWayPolicy } from "./policy-resolver";
 import { recordLiveExtensionScanInSupabase } from "./supabase.service";
 
+const inFlightBatches = new Map<string, Promise<DetectBatchResult>>();
+
 export async function analyzeBatchWithFallback(
+  payload: DetectBatchPayload
+): Promise<DetectBatchResult> {
+  const dedupeKey = `${payload.domain}|${payload.items
+    .map((i) => i.fingerprint)
+    .sort()
+    .join(",")}`;
+  const existing = inFlightBatches.get(dedupeKey);
+  if (existing) {
+    return existing;
+  }
+  const runPromise = runAnalyzeBatch(payload).finally(() => {
+    inFlightBatches.delete(dedupeKey);
+  });
+  inFlightBatches.set(dedupeKey, runPromise);
+  return runPromise;
+}
+
+async function runAnalyzeBatch(
   payload: DetectBatchPayload
 ): Promise<DetectBatchResult> {
   const startedAt = Date.now();

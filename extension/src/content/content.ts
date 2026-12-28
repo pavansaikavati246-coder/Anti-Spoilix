@@ -1,9 +1,13 @@
-import type { DetectionDecision } from "@anti-spoilix/shared";
+import type { DetectionDecision, PlatformHealthStatus } from "@anti-spoilix/shared";
 import { resolveSiteAdapter } from "../adapters/adapter-registry";
+import {
+  getCachedPlatformConfigSync,
+  loadPlatformConfigState,
+} from "../storage/platform-config-storage";
 import type { DetectBatchResult, ExtensionMessage } from "../types";
 import { extractDomain } from "../utils/hash";
 import { ElementDetector } from "./detector";
-import { DebouncedDomObserver, NavigationMonitor } from "./observer";
+import { DebouncedDomObserver, NavigationMonitor, VisibilityMonitor } from "./observer";
 import { restoreAllProtections } from "./protection-engine";
 import { applySpoilerProtection, applyWebsiteBlockOverlay } from "./spoiler-overlay";
 
@@ -35,7 +39,14 @@ async function scanDom(allowHidden = false): Promise<void> {
     return;
   }
   scanRunning = true;
+  const adapter = resolveSiteAdapter(window.location.hostname);
+  const trackedKey =
+    adapter.resolveSubPlatformKey?.(window.location.hostname) ?? adapter.platformKey;
+  const caps = adapter.getCapabilities?.();
+  const cfgVersion = getCachedPlatformConfigSync().version;
+
   try {
+    await loadPlatformConfigState().catch(() => null);
     const domain = extractDomain(window.location.href);
     const siteCheck = await sendRuntimeMessage<{
       websiteBlocked: boolean;
@@ -62,101 +73,171 @@ async function scanDom(allowHidden = false): Promise<void> {
           restoreAllProtections();
           detector.clear();
         }
+        void sendRuntimeMessage({
+          type: "REPORT_PLATFORM_HEALTH",
+          payload: {
+            platformKey: trackedKey,
+            status: !siteCheck.globalPlatformEnabled ? "UNAVAILABLE" : "PARTIAL",
+            contentDetectionStatus: "idle",
+            supportedContentTypes: caps?.supportedContentTypes,
+            limitationNote: caps?.limitationNote ?? null,
+            protectionStatus: !siteCheck.globalPlatformEnabled
+              ? "disabled_global"
+              : siteCheck.siteAllowlisted
+                ? "allowlisted"
+                : "paused_user",
+            configVersion: cfgVersion,
+          },
+        });
         return;
       }
 
       if (!protectionActive) {
-        // Transitioning OFF -> ON: clear stale tracking attributes so page scans cleanly
         restoreAllProtections();
         detector.clear();
       }
       protectionActive = true;
       if (siteCheck.websiteBlocked) {
         applyWebsiteBlockOverlay(domain, Boolean(siteCheck.mandatoryLocked));
+        void sendRuntimeMessage({
+          type: "REPORT_PLATFORM_HEALTH",
+          payload: {
+            platformKey: trackedKey,
+            status: "WORKING",
+            contentDetectionStatus: "ok",
+            supportedContentTypes: caps?.supportedContentTypes,
+            limitationNote: caps?.limitationNote ?? null,
+            protectionStatus: "active",
+            configVersion: cfgVersion,
+            blockedCountDelta: 1,
+          },
+        });
         return;
       }
     }
 
-    const adapter = resolveSiteAdapter(window.location.hostname);
-    const items = detector.extractUnseenItems(document, adapter);
+    visibilityMonitor.observeLazyImages(document);
+    const { items, totalContainersFound } = detector.extractUnseenItems(document, adapter);
 
     if (!pageRegistered) {
       pageRegistered = true;
       await sendRuntimeMessage({ type: "INCREMENT_PAGE" });
     }
 
-    if (items.length === 0) return;
+    let blockedDelta = 0;
 
-    for (let i = 0; i < items.length; i += 20) {
-      const batch = items.slice(i, i + 20);
-      const result = await sendRuntimeMessage<DetectBatchResult>({
-        type: "DETECT_BATCH",
-        payload: {
-          domain,
-          pageUrl: window.location.href,
-          pageTitle: document.title,
-          items: batch.map((b) => ({
-            element_id: b.element_id,
-            fingerprint: b.fingerprint,
-            text: b.text,
-          })),
-        },
-      });
+    if (items.length > 0) {
+      for (let i = 0; i < items.length; i += 20) {
+        const batch = items.slice(i, i + 20);
+        const result = await sendRuntimeMessage<DetectBatchResult>({
+          type: "DETECT_BATCH",
+          payload: {
+            domain,
+            pageUrl: window.location.href,
+            pageTitle: document.title,
+            items: batch.map((b) => ({
+              element_id: b.element_id,
+              fingerprint: b.fingerprint,
+              text: b.text,
+            })),
+          },
+        });
 
-      if (!result?.decisions) continue;
+        if (!result?.decisions) continue;
 
-      for (const decision of result.decisions) {
-        if (decision.action === "block_site") {
-          applyWebsiteBlockOverlay(domain, Boolean(decision.mandatory_locked));
-          return;
-        }
-        if (
-          decision.action === "blur" ||
-          decision.action === "hide" ||
-          decision.action === "warn"
-        ) {
-          const el = detector.getElement(decision.element_id);
-          if (el) {
-            applySpoilerProtection(el, decision, result.blurIntensityPx || 14, {
-              onReportIncorrect: (dec: DetectionDecision) => {
-                void sendRuntimeMessage({
-                  type: "SUBMIT_FEEDBACK",
-                  payload: {
-                    detection_event_id: dec.detection_event_id ?? undefined,
-                    fingerprint: dec.fingerprint,
-                    domain,
-                    feedback_type: "false_positive",
-                    movie_title: dec.matched_title ?? undefined,
-                    predicted_severity: dec.four_tier_severity ?? dec.severity,
-                    notes: `Reported from ${dec.protection_mode ?? "spoiler_only"} overlay (${dec.policy_source ?? "ai_ml"})`,
-                  },
-                });
-              },
-              onMarkSafe: (dec: DetectionDecision) => {
-                void sendRuntimeMessage({
-                  type: "MARK_SAFE",
-                  payload: {
-                    detection_event_id: dec.detection_event_id ?? undefined,
-                    fingerprint: dec.fingerprint,
-                    domain,
-                    movie_title: dec.matched_title ?? undefined,
-                  },
-                });
-              },
-              onAllowlistSite: () => {
-                void sendRuntimeMessage({
-                  type: "TOGGLE_SITE",
-                  payload: { domain },
-                }).then(() => {
-                  restoreAllProtections();
-                  detector.clear();
-                });
-              },
-            });
+        for (const decision of result.decisions) {
+          if (decision.action === "block_site") {
+            applyWebsiteBlockOverlay(domain, Boolean(decision.mandatory_locked));
+            return;
+          }
+          if (
+            decision.action === "blur" ||
+            decision.action === "hide" ||
+            decision.action === "warn"
+          ) {
+            blockedDelta += 1;
+            const el = detector.getElement(decision.element_id);
+            if (el) {
+              applySpoilerProtection(el, decision, result.blurIntensityPx || 14, {
+                onReportIncorrect: (dec: DetectionDecision) => {
+                  void sendRuntimeMessage({
+                    type: "SUBMIT_FEEDBACK",
+                    payload: {
+                      detection_event_id: dec.detection_event_id ?? undefined,
+                      fingerprint: dec.fingerprint,
+                      domain,
+                      feedback_type: "false_positive",
+                      movie_title: dec.matched_title ?? undefined,
+                      predicted_severity: dec.four_tier_severity ?? dec.severity,
+                      notes: `Reported from ${dec.protection_mode ?? "spoiler_only"} overlay (${dec.policy_source ?? "ai_ml"})`,
+                    },
+                  });
+                },
+                onMarkSafe: (dec: DetectionDecision) => {
+                  void sendRuntimeMessage({
+                    type: "MARK_SAFE",
+                    payload: {
+                      detection_event_id: dec.detection_event_id ?? undefined,
+                      fingerprint: dec.fingerprint,
+                      domain,
+                      movie_title: dec.matched_title ?? undefined,
+                    },
+                  });
+                },
+                onAllowlistSite: () => {
+                  void sendRuntimeMessage({
+                    type: "TOGGLE_SITE",
+                    payload: { domain },
+                  }).then(() => {
+                    restoreAllProtections();
+                    detector.clear();
+                  });
+                },
+              });
+            }
           }
         }
       }
     }
+
+    const derivedStatus: PlatformHealthStatus =
+      totalContainersFound === 0
+        ? "PARTIAL"
+        : adapter.requiresLocalPrivacyByDefault || Boolean(caps?.limitationNote)
+          ? items.length > 0 || totalContainersFound > 0
+            ? "WORKING"
+            : "PARTIAL"
+          : "WORKING";
+
+    void sendRuntimeMessage({
+      type: "REPORT_PLATFORM_HEALTH",
+      payload: {
+        platformKey: trackedKey,
+        status: derivedStatus,
+        contentDetectionStatus: totalContainersFound > 0 ? "ok" : "no_containers",
+        lastError: null,
+        supportedContentTypes: caps?.supportedContentTypes,
+        limitationNote: caps?.limitationNote ?? null,
+        protectionStatus: "active",
+        configVersion: getCachedPlatformConfigSync().version,
+        containersScannedDelta: items.length,
+        blockedCountDelta: blockedDelta,
+      },
+    });
+  } catch (err) {
+    void sendRuntimeMessage({
+      type: "REPORT_PLATFORM_HEALTH",
+      payload: {
+        platformKey: trackedKey,
+        status: "DEGRADED",
+        contentDetectionStatus: "error",
+        lastError: err instanceof Error ? err.message : "DOM scan failure",
+        supportedContentTypes: caps?.supportedContentTypes,
+        limitationNote: caps?.limitationNote ?? null,
+        protectionStatus: "active",
+        configVersion: getCachedPlatformConfigSync().version,
+      },
+    });
   } finally {
     scanRunning = false;
     if (scanQueued) {
@@ -168,13 +249,17 @@ async function scanDom(allowHidden = false): Promise<void> {
 
 const observer = new DebouncedDomObserver(() => {
   void scanDom();
-}, 260);
+}, 240);
+
+const visibilityMonitor = new VisibilityMonitor(() => {
+  void scanDom();
+});
 
 const navMonitor = new NavigationMonitor(() => {
   restoreAllProtections();
   detector.clear();
   pageRegistered = false;
-  setTimeout(() => void scanDom(), 450);
+  setTimeout(() => void scanDom(), 420);
 });
 
 const handleVisibilityChange = () => {
@@ -183,13 +268,22 @@ const handleVisibilityChange = () => {
   }
 };
 
-// Re-evaluate live ONLY when policy/settings keys change (never on stats/cache writes)
+function cleanup(): void {
+  observer.stop();
+  visibilityMonitor.stop();
+  navMonitor.stop();
+  detector.clear();
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+}
+
+// Re-evaluate live ONLY when policy/settings/platform config keys change (never on stats/cache writes)
 if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (
       area === "local" &&
       (Boolean(changes.anti_spoilix_settings) ||
-        Boolean(changes.anti_spoilix_two_way_policy_bundle))
+        Boolean(changes.anti_spoilix_two_way_policy_bundle) ||
+        Boolean(changes.anti_spoilix_platform_config_state))
     ) {
       restoreAllProtections();
       detector.clear();
@@ -209,12 +303,9 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
 }
 
 document.addEventListener("visibilitychange", handleVisibilityChange);
-window.addEventListener("pagehide", () => {
-  observer.stop();
-  navMonitor.stop();
-  document.removeEventListener("visibilitychange", handleVisibilityChange);
-});
+window.addEventListener("pagehide", cleanup);
 
+visibilityMonitor.start();
 void scanDom();
 observer.start(document.body);
 navMonitor.start();

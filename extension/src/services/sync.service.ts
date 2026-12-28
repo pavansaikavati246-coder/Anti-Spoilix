@@ -9,6 +9,7 @@ import {
   updateProtectionStats,
 } from "../storage/settings-storage";
 import { fetchRemoteProtectionRules, probeBackendModelHealth } from "./api.service";
+import { fetchAndApplyRemotePlatformConfig } from "./platform-config.service";
 import {
   fetchGlobalProtectionFromSupabase,
   fetchSupabaseSyncBundle,
@@ -18,8 +19,14 @@ import {
 
 export async function syncRulesFromBackend(): Promise<boolean> {
   let settings = await loadExtensionSettings();
-  const health = await probeBackendModelHealth(settings.apiBaseUrl);
+  const [health] = await Promise.all([
+    probeBackendModelHealth(settings.apiBaseUrl),
+    fetchAndApplyRemotePlatformConfig(settings.apiBaseUrl).catch(() => null),
+  ]);
   const nowIso = new Date().toISOString();
+  if (settings.autoUpdateMovieMetadata) {
+    settings = await saveExtensionSettings({ lastMetadataRefreshAt: nowIso });
+  }
 
   // 1. Refresh Supabase session & sync Two-Way Global + Personal protection under RLS
   if (isSupabaseConfigured()) {

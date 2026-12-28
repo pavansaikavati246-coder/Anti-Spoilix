@@ -1,14 +1,30 @@
+import { getEffectiveSelectors } from "../services/platform-config.service";
 import {
   deduplicateContainers,
   extractStandardMedia,
+  querySelectorAllSafe,
+  type AdapterCapabilities,
   type ExtractedMediaMeta,
   type SiteAdapter,
 } from "./adapter-interface";
 
+const INSTAGRAM_DEFAULT_CONTAINERS = [
+  "main article",
+  "div[role='dialog'] article",
+  "main a[href*='/reel/']",
+  "main a[href*='/reels/']",
+  "main a[href*='/p/']",
+  "main section div[role='presentation']",
+  "section[role='dialog'] > div",
+  "ul._a9ym li",
+  "ul ul li",
+  "div[role='dialog'] ul li",
+];
+
 /**
  * Comprehensive Instagram Adapter.
- * Protects individual posts, carousels, videos, Reels cards/players, Explore tiles,
- * Stories dialogs, captions, and accessible comments without blurring the whole page.
+ * Protects individual posts, carousels, Reels thumbnails/previews, Explore tiles,
+ * Stories dialogs, captions, and accessible comments without ever blurring the whole feed.
  */
 export class InstagramAdapter implements SiteAdapter {
   readonly name = "instagram";
@@ -18,26 +34,24 @@ export class InstagramAdapter implements SiteAdapter {
     return hostname === "instagram.com" || hostname.endsWith(".instagram.com");
   }
 
-  getTargetContainers(root: ParentNode): HTMLElement[] {
-    const selectors = [
-      // Home feed & profile modal posts
-      "main article",
-      "div[role='dialog'] article",
-      // Explore & Profile grid tiles (Reels, Posts, Carousels)
-      "main a[href*='/reel/']",
-      "main a[href*='/reels/']",
-      "main a[href*='/p/']",
-      // Reels feed individual reel containers (video + caption + overlay)
-      "main section div[role='presentation']",
-      // Stories modal preview where accessible
-      "section[role='dialog'] > div",
-      // Accessible comment items
-      "ul ul li",
-      "div[role='dialog'] ul li",
-    ].join(", ");
+  getCapabilities(): AdapterCapabilities {
+    return {
+      supportedContentTypes: [
+        "Home feed & carousel posts",
+        "Reels thumbnails & previews",
+        "Explore grid",
+        "Captions & comments",
+        "Accessible Stories dialogs",
+      ],
+      limitationNote:
+        "Meta cross-origin CDN restricts direct canvas pixel reads on video frames; evaluates captions, alt-text, hashtags & same-origin posters.",
+    };
+  }
 
-    const raw = Array.from(root.querySelectorAll<HTMLElement>(selectors)).filter((el) => {
-      // Never target huge root feed wrappers that would blur the whole Instagram page
+  getTargetContainers(root: ParentNode): HTMLElement[] {
+    const selectors = getEffectiveSelectors("instagram", INSTAGRAM_DEFAULT_CONTAINERS);
+    const raw = querySelectorAllSafe(root, selectors).filter((el) => {
+      // Never target top-level main wrappers or containers holding multiple articles
       if (el.tagName === "MAIN" || el.querySelectorAll("article").length > 1) return false;
       return true;
     });
@@ -52,11 +66,14 @@ export class InstagramAdapter implements SiteAdapter {
       if (clean.length >= 2) parts.add(clean);
     };
 
-    container
-      .querySelectorAll<HTMLElement>(
-        "h1, h2, span[dir='auto'], div[dir='auto'], figcaption, a[href*='/explore/tags/']"
-      )
-      .forEach((node) => add(node.innerText || node.textContent));
+    querySelectorAllSafe(container, [
+      "h1",
+      "h2",
+      "span[dir='auto']",
+      "div[dir='auto']",
+      "figcaption",
+      "a[href*='/explore/tags/']",
+    ]).forEach((node) => add(node.innerText || node.textContent));
 
     container.querySelectorAll<HTMLImageElement>("img[alt]").forEach((img) => {
       add(img.getAttribute("alt"));

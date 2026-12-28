@@ -32,6 +32,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showWarningBadge: true,
   telemetryOptIn: true,
   contextMenuEnabled: true,
+  autoUpdateMovieMetadata: true,
+  lastMetadataRefreshAt: null,
   disabledCategories: [],
 };
 

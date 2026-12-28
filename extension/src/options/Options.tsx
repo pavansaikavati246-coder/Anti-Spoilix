@@ -81,6 +81,7 @@ import {
   type ProtectionHistoryItem,
 } from "../storage/policy-storage";
 import { MoviesPlatformsPanel } from "./components/MoviesPlatformsPanel";
+import { PlatformDiagnosticsCard } from "./components/PlatformDiagnosticsCard";
 import {
   DEFAULT_SETTINGS,
   loadExtensionSettings,
@@ -723,6 +724,22 @@ export const Options: React.FC = () => {
                       className="accent-[#7C3AED]"
                     />
                   </label>
+                  <label className="flex items-center justify-between rounded-xl border border-[#303451]/70 px-4 py-3 text-sm sm:col-span-2">
+                    <span>
+                      Auto-Update Movie Metadata &amp; Releases{" "}
+                      {settings.lastMetadataRefreshAt
+                        ? `(last: ${new Date(settings.lastMetadataRefreshAt).toLocaleTimeString()})`
+                        : ""}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={settings.autoUpdateMovieMetadata}
+                      onChange={(e) =>
+                        void persist({ ...settings, autoUpdateMovieMetadata: e.target.checked })
+                      }
+                      className="accent-[#7C3AED]"
+                    />
+                  </label>
                 </div>
 
                 {!settings.authToken ? (
@@ -1184,6 +1201,11 @@ export const Options: React.FC = () => {
                     Add
                   </button>
                 </div>
+
+                <PlatformDiagnosticsCard
+                  apiBaseUrl={settings.apiBaseUrl}
+                  onNotify={notify}
+                />
               </div>
             )}
 
