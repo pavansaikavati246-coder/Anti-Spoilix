@@ -30,11 +30,17 @@ async function ensureBackgroundRealtime(): Promise<void> {
 function setupContextMenu(): void {
   if (typeof chrome === "undefined" || !chrome.contextMenus) return;
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: CONTEXT_MENU_ID,
-      title: 'Protect "%s" as Anti-Spoilix spoiler keyword',
-      contexts: ["selection"],
-    });
+    void chrome.runtime?.lastError;
+    chrome.contextMenus.create(
+      {
+        id: CONTEXT_MENU_ID,
+        title: 'Protect "%s" as Anti-Spoilix spoiler keyword',
+        contexts: ["selection"],
+      },
+      () => {
+        void chrome.runtime?.lastError;
+      }
+    );
   });
 }
 
