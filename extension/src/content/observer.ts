@@ -15,6 +15,10 @@ export class DebouncedDomObserver {
     const mutatedRoots = new Set<HTMLElement>();
 
     this.observer = new MutationObserver((mutations) => {
+      if (typeof chrome !== "undefined" && chrome.runtime && !chrome.runtime.id) {
+        this.stop();
+        return;
+      }
       if (!this.running || document.hidden) return;
       let hasRelevantMutation = false;
 
@@ -48,6 +52,10 @@ export class DebouncedDomObserver {
       if (!hasRelevantMutation) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
+        if (typeof chrome !== "undefined" && chrome.runtime && !chrome.runtime.id) {
+          this.stop();
+          return;
+        }
         const snapshot = Array.from(mutatedRoots);
         mutatedRoots.clear();
         if (this.running && !document.hidden) {
@@ -130,6 +138,8 @@ export class VisibilityMonitor {
 export class NavigationMonitor {
   private lastUrl = "";
   private intervalId: ReturnType<typeof setInterval> | null = null;
+  private pushStateTimer: ReturnType<typeof setTimeout> | null = null;
+  private replaceStateTimer: ReturnType<typeof setTimeout> | null = null;
   private origPushState: History["pushState"] | null = null;
   private origReplaceState: History["replaceState"] | null = null;
 
@@ -146,11 +156,13 @@ export class NavigationMonitor {
     this.origReplaceState = history.replaceState.bind(history);
     history.pushState = (...args) => {
       this.origPushState?.(...args);
-      setTimeout(this.checkUrl, 50);
+      if (this.pushStateTimer) clearTimeout(this.pushStateTimer);
+      this.pushStateTimer = setTimeout(this.checkUrl, 50);
     };
     history.replaceState = (...args) => {
       this.origReplaceState?.(...args);
-      setTimeout(this.checkUrl, 50);
+      if (this.replaceStateTimer) clearTimeout(this.replaceStateTimer);
+      this.replaceStateTimer = setTimeout(this.checkUrl, 50);
     };
 
     this.intervalId = setInterval(this.checkUrl, 1000);
@@ -168,6 +180,14 @@ export class NavigationMonitor {
       history.replaceState = this.origReplaceState;
       this.origReplaceState = null;
     }
+    if (this.pushStateTimer) {
+      clearTimeout(this.pushStateTimer);
+      this.pushStateTimer = null;
+    }
+    if (this.replaceStateTimer) {
+      clearTimeout(this.replaceStateTimer);
+      this.replaceStateTimer = null;
+    }
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
@@ -175,6 +195,10 @@ export class NavigationMonitor {
   }
 
   private checkUrl = (): void => {
+    if (typeof chrome !== "undefined" && chrome.runtime && !chrome.runtime.id) {
+      this.stop();
+      return;
+    }
     if (window.location.href !== this.lastUrl) {
       this.lastUrl = window.location.href;
       this.onNavigate(this.lastUrl);

@@ -228,6 +228,56 @@ describe("Anti-Spoilix MV3 Chrome Extension", () => {
     }
   });
 
+  it("handles Extension context invalidated silently across chrome.storage and observers without rejecting", async () => {
+    const { getStorageLocal, setStorageLocal, isChromeContextValid } = await import(
+      "../src/storage/chrome-storage"
+    );
+    const { DebouncedDomObserver, NavigationMonitor } = await import("../src/content/observer");
+
+    const origChrome = (globalThis as { chrome?: unknown }).chrome;
+    try {
+      (globalThis as { chrome: unknown }).chrome = {
+        runtime: { id: undefined },
+        storage: {
+          local: {
+            get: () => Promise.reject(new Error("Extension context invalidated.")),
+            set: () => Promise.reject(new Error("Extension context invalidated.")),
+          },
+          sync: {
+            get: () => Promise.reject(new Error("Extension context invalidated.")),
+            set: () => Promise.reject(new Error("Extension context invalidated.")),
+          },
+        },
+      };
+
+      expect(isChromeContextValid()).toBe(false);
+      await expect(getStorageLocal("test_key", "safe_fallback")).resolves.toBe("safe_fallback");
+      await expect(setStorageLocal("test_key", "val")).resolves.toBeUndefined();
+
+      let mutated = 0;
+      const obs = new DebouncedDomObserver(() => {
+        mutated += 1;
+      }, 10);
+      obs.start(document.body);
+      document.body.innerHTML = "<p>Dynamic mutation after invalidation</p>";
+      await new Promise((r) => setTimeout(r, 40));
+      expect(mutated).toBe(0);
+      obs.stop();
+
+      let navigated = 0;
+      const nav = new NavigationMonitor(() => {
+        navigated += 1;
+      });
+      nav.start();
+      history.pushState({}, "", "/invalidated-route");
+      await new Promise((r) => setTimeout(r, 80));
+      expect(navigated).toBe(0);
+      nav.stop();
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = origChrome;
+    }
+  });
+
   it("applies spoiler blur overlay with Reveal Once, Always Allow and Keep Protected controls", () => {
     document.body.innerHTML = `<article><p id="spoiler-p">In the finale, Walter White dies in the laboratory.</p></article>`;
     const el = document.getElementById("spoiler-p")!;

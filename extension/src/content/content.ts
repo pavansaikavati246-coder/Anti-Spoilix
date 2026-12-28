@@ -17,23 +17,63 @@ let protectionActive = true;
 let scanRunning = false;
 let scanQueued = false;
 let scanQueuedAllowHidden = false;
+let contextInvalidated = false;
+let queuedScanTimer: ReturnType<typeof setTimeout> | null = null;
+let navScanTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isExtensionContextValid(): boolean {
+  if (contextInvalidated) return false;
+  try {
+    return typeof chrome !== "undefined" && Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function handleContextInvalidated(): void {
+  if (contextInvalidated) return;
+  contextInvalidated = true;
+  scanQueued = false;
+  cleanup();
+}
 
 async function sendRuntimeMessage<T>(msg: ExtensionMessage): Promise<T | null> {
-  if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+  if (!isExtensionContextValid() || !chrome.runtime?.sendMessage) {
+    if (typeof chrome !== "undefined" && chrome.runtime && !chrome.runtime.id) {
+      handleContextInvalidated();
+    }
     return null;
   }
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(msg, (response: T) => {
-      if (chrome.runtime.lastError) {
-        resolve(null);
-        return;
-      }
-      resolve(response);
-    });
-  });
+  return new Promise<T | null>((resolve) => {
+    try {
+      chrome.runtime.sendMessage(msg, (response: T) => {
+        try {
+          const err = chrome.runtime?.lastError;
+          if (err) {
+            if (err.message?.includes("Extension context invalidated")) {
+              handleContextInvalidated();
+            }
+            resolve(null);
+            return;
+          }
+          resolve(response ?? null);
+        } catch {
+          handleContextInvalidated();
+          resolve(null);
+        }
+      });
+    } catch {
+      handleContextInvalidated();
+      resolve(null);
+    }
+  }).catch(() => null);
 }
 
 async function scanDom(allowHidden = false): Promise<void> {
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
   if (document.hidden && !allowHidden) return;
   if (scanRunning) {
     scanQueued = true;
@@ -49,6 +89,11 @@ async function scanDom(allowHidden = false): Promise<void> {
 
   try {
     await loadPlatformConfigState().catch(() => null);
+    if (!isExtensionContextValid()) {
+      handleContextInvalidated();
+      return;
+    }
+
     const domain = extractDomain(window.location.href);
     const siteCheck = await sendRuntimeMessage<{
       websiteBlocked: boolean;
@@ -60,7 +105,12 @@ async function scanDom(allowHidden = false): Promise<void> {
     }>({
       type: "CHECK_WEBSITE_POLICY",
       payload: { domain },
-    });
+    }).catch(() => null);
+
+    if (!isExtensionContextValid()) {
+      handleContextInvalidated();
+      return;
+    }
 
     if (siteCheck) {
       const canProtect =
@@ -90,7 +140,7 @@ async function scanDom(allowHidden = false): Promise<void> {
                 : "paused_user",
             configVersion: cfgVersion,
           },
-        });
+        }).catch(() => {});
         return;
       }
 
@@ -113,7 +163,7 @@ async function scanDom(allowHidden = false): Promise<void> {
             configVersion: cfgVersion,
             blockedCountDelta: 1,
           },
-        });
+        }).catch(() => {});
         return;
       }
     }
@@ -123,13 +173,17 @@ async function scanDom(allowHidden = false): Promise<void> {
 
     if (!pageRegistered) {
       pageRegistered = true;
-      await sendRuntimeMessage({ type: "INCREMENT_PAGE" });
+      await sendRuntimeMessage({ type: "INCREMENT_PAGE" }).catch(() => null);
     }
 
     let blockedDelta = 0;
 
     if (items.length > 0) {
       for (let i = 0; i < items.length; i += 20) {
+        if (!isExtensionContextValid()) {
+          handleContextInvalidated();
+          return;
+        }
         const batch = items.slice(i, i + 20);
         const result = await sendRuntimeMessage<DetectBatchResult>({
           type: "DETECT_BATCH",
@@ -143,9 +197,9 @@ async function scanDom(allowHidden = false): Promise<void> {
               text: b.text,
             })),
           },
-        });
+        }).catch(() => null);
 
-        if (!result?.decisions) continue;
+        if (!result?.decisions || !isExtensionContextValid()) continue;
 
         for (const decision of result.decisions) {
           if (decision.action === "block_site") {
@@ -173,7 +227,7 @@ async function scanDom(allowHidden = false): Promise<void> {
                       predicted_severity: dec.four_tier_severity ?? dec.severity,
                       notes: `Reported from ${dec.protection_mode ?? "spoiler_only"} overlay (${dec.policy_source ?? "ai_ml"})`,
                     },
-                  });
+                  }).catch(() => {});
                 },
                 onMarkSafe: (dec: DetectionDecision) => {
                   void sendRuntimeMessage({
@@ -184,16 +238,18 @@ async function scanDom(allowHidden = false): Promise<void> {
                       domain,
                       movie_title: dec.matched_title ?? undefined,
                     },
-                  });
+                  }).catch(() => {});
                 },
                 onAllowlistSite: () => {
                   void sendRuntimeMessage({
                     type: "TOGGLE_SITE",
                     payload: { domain },
-                  }).then(() => {
-                    restoreAllProtections();
-                    detector.clear();
-                  });
+                  })
+                    .then(() => {
+                      restoreAllProtections();
+                      detector.clear();
+                    })
+                    .catch(() => {});
                 },
               });
             }
@@ -225,8 +281,15 @@ async function scanDom(allowHidden = false): Promise<void> {
         containersScannedDelta: items.length,
         blockedCountDelta: blockedDelta,
       },
-    });
+    }).catch(() => {});
   } catch (err) {
+    if (
+      !isExtensionContextValid() ||
+      (err instanceof Error && err.message.includes("Extension context invalidated"))
+    ) {
+      handleContextInvalidated();
+      return;
+    }
     void sendRuntimeMessage({
       type: "REPORT_PLATFORM_HEALTH",
       payload: {
@@ -239,77 +302,139 @@ async function scanDom(allowHidden = false): Promise<void> {
         protectionStatus: "active",
         configVersion: getCachedPlatformConfigSync().version,
       },
-    });
+    }).catch(() => {});
   } finally {
     scanRunning = false;
-    if (scanQueued) {
+    if (scanQueued && isExtensionContextValid()) {
       const queuedAllowHidden = scanQueuedAllowHidden;
       scanQueued = false;
       scanQueuedAllowHidden = false;
-      setTimeout(() => void scanDom(queuedAllowHidden), 60);
+      if (queuedScanTimer) clearTimeout(queuedScanTimer);
+      queuedScanTimer = setTimeout(() => {
+        queuedScanTimer = null;
+        if (isExtensionContextValid()) {
+          void scanDom(queuedAllowHidden).catch(() => {});
+        }
+      }, 60);
     }
   }
 }
 
 const observer = new DebouncedDomObserver(() => {
-  void scanDom();
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
+  void scanDom().catch(() => {});
 }, 240);
 
 const visibilityMonitor = new VisibilityMonitor(() => {
-  void scanDom();
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
+  void scanDom().catch(() => {});
 });
 
 const navMonitor = new NavigationMonitor(() => {
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
   restoreAllProtections();
   detector.clear();
   pageRegistered = false;
-  setTimeout(() => void scanDom(), 420);
+  if (navScanTimer) clearTimeout(navScanTimer);
+  navScanTimer = setTimeout(() => {
+    navScanTimer = null;
+    if (isExtensionContextValid()) {
+      void scanDom().catch(() => {});
+    }
+  }, 420);
 });
 
 const handleVisibilityChange = () => {
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
   if (!document.hidden) {
-    void scanDom();
+    void scanDom().catch(() => {});
+  }
+};
+
+const handleStorageChanged = (
+  changes: Record<string, chrome.storage.StorageChange>,
+  area: string
+) => {
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
+  if (
+    area === "local" &&
+    (Boolean(changes.anti_spoilix_settings) ||
+      Boolean(changes.anti_spoilix_two_way_policy_bundle) ||
+      Boolean(changes.anti_spoilix_platform_config_state))
+  ) {
+    restoreAllProtections();
+    detector.clear();
+    void scanDom(true).catch(() => {});
+  }
+};
+
+const handleRuntimeMessage = (msg: { type?: string }) => {
+  if (!isExtensionContextValid()) {
+    handleContextInvalidated();
+    return;
+  }
+  if (msg?.type === "POLICY_UPDATED") {
+    restoreAllProtections();
+    detector.clear();
+    void scanDom(true).catch(() => {});
   }
 };
 
 function cleanup(): void {
+  if (queuedScanTimer) {
+    clearTimeout(queuedScanTimer);
+    queuedScanTimer = null;
+  }
+  if (navScanTimer) {
+    clearTimeout(navScanTimer);
+    navScanTimer = null;
+  }
   observer.stop();
   visibilityMonitor.stop();
   navMonitor.stop();
   detector.clear();
   document.removeEventListener("visibilitychange", handleVisibilityChange);
+  try {
+    chrome.storage?.onChanged?.removeListener?.(handleStorageChanged);
+  } catch {
+    // Ignore when extension context is already torn down
+  }
+  try {
+    chrome.runtime?.onMessage?.removeListener?.(handleRuntimeMessage);
+  } catch {
+    // Ignore when extension context is already torn down
+  }
 }
 
-// Re-evaluate live ONLY when policy/settings/platform config keys change (never on stats/cache writes)
-if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (
-      area === "local" &&
-      (Boolean(changes.anti_spoilix_settings) ||
-        Boolean(changes.anti_spoilix_two_way_policy_bundle) ||
-        Boolean(changes.anti_spoilix_platform_config_state))
-    ) {
-      restoreAllProtections();
-      detector.clear();
-      void scanDom(true);
-    }
-  });
+if (isExtensionContextValid() && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener(handleStorageChanged);
 }
 
-if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
-  chrome.runtime.onMessage.addListener((msg: { type?: string }) => {
-    if (msg?.type === "POLICY_UPDATED") {
-      restoreAllProtections();
-      detector.clear();
-      void scanDom(true);
-    }
-  });
+if (isExtensionContextValid() && chrome.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener(handleRuntimeMessage);
 }
 
 document.addEventListener("visibilitychange", handleVisibilityChange);
 window.addEventListener("pagehide", cleanup);
 
-visibilityMonitor.start();
-void scanDom();
-observer.start(document.body);
-navMonitor.start();
+if (isExtensionContextValid()) {
+  visibilityMonitor.start();
+  void scanDom().catch(() => {});
+  observer.start(document.body);
+  navMonitor.start();
+}
