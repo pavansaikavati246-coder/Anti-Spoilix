@@ -262,7 +262,6 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
     kwRes,
     sitesRes,
     blockRes,
-    spoilersRes,
     wlRes,
     progRes,
     aggRes,
@@ -291,11 +290,6 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
       .eq("user_id", userId)
       .order("created_at"),
     client.from("global_blocklist").select("keyword,term").eq("is_active", true),
-    client
-      .from("spoilers")
-      .select("keyword,movie")
-      .eq("is_blocked", true)
-      .not("keyword", "is", null),
     client
       .from("user_watchlists")
       .select("id,content_id,status,added_at,updated_at,content_catalog(title,media_type)")
@@ -354,10 +348,6 @@ export async function fetchSupabaseSyncBundle(userId: string): Promise<SupabaseS
   const mergedBlockTerms = new Set<string>();
   for (const b of blockRes.data ?? []) {
     const val = String(b.keyword ?? b.term ?? "").trim();
-    if (val) mergedBlockTerms.add(val);
-  }
-  for (const s of spoilersRes.data ?? []) {
-    const val = String(s.keyword ?? "").trim();
     if (val) mergedBlockTerms.add(val);
   }
 
@@ -990,7 +980,7 @@ export async function recordLiveExtensionScanInSupabase(
       user_id: userId,
       movie: item.movieTitle ? item.movieTitle.slice(0, 300) : null,
       title: (item.movieTitle || payload.domain || "Detected Spoiler").slice(0, 300),
-      keyword: item.movieTitle ? item.movieTitle.slice(0, 200) : null,
+      keyword: null,
       content_snippet: item.snippet.slice(0, 400),
       text_fingerprint: item.fingerprint.slice(0, 128),
       category: item.category || "plot_twist",

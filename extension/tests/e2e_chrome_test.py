@@ -135,11 +135,11 @@ def main() -> None:
                 assert safe_attr == "none", f"Safe comment unexpectedly blurred: {safe_attr}"
                 assert watched_attr == "none", f"Watched S1E8 comment unexpectedly blurred: {watched_attr}"
 
-                # 4. Test Reveal Anyway / Reveal Spoiler & Keep Hidden buttons inside Shadow DOM overlay
+                # 4. Test Reveal / Reveal Anyway & Keep Protected / Keep Hidden buttons inside Shadow DOM overlay
                 page.evaluate("""() => {
                     const host = document.querySelector('#future-s3 .anti-spoilix-overlay-host');
                     const btns = Array.from(host.shadowRoot.querySelectorAll('button'));
-                    btns.find(b => b.textContent === 'Reveal Anyway' || b.textContent === 'Reveal Spoiler').click();
+                    btns.find(b => b.textContent && b.textContent.includes('Reveal')).click();
                 }""")
                 state_after_reveal = page.eval_on_selector(
                     "#future-s3", "el => el.dataset.spoilixProtected"

@@ -179,7 +179,23 @@ export async function analyzeBatchWithFallback(
       { pageTitle: payload.pageTitle, pageUrl: payload.pageUrl }
     );
 
-    if (policy.effective_protection) {
+    const watchlistSafeReasons = [
+      "watched_prior_season",
+      "watched_episode",
+      "already_completed",
+      "untracked_title_allowed",
+      "site_allowlisted",
+    ];
+    const isWatchlistSafeAllow =
+      decision.action === "allow" &&
+      (watchlistSafeReasons.includes(decision.reason) ||
+        decision.reason.startsWith("safe_progress:"));
+
+    const shouldApplyPolicyProtection =
+      policy.effective_protection &&
+      !(isWatchlistSafeAllow && policy.policy_source === "ai_ml");
+
+    if (shouldApplyPolicyProtection) {
       const protectionLevel =
         policy.severity === "critical_spoiler" || policy.protection_mode === "complete_movie_protection"
           ? "HEAVY"
